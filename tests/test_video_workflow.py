@@ -1034,6 +1034,7 @@ def test_video_http_streaming_outputs_and_controlled_errors(
     assert response.status_code == 429
     failed_jobs = client.get("/api/video-jobs?state=failed").json["jobs"]
     assert failed_jobs[0]["error"]["code"] == "queue_full"
+    assert client.get("/api/video-jobs").status_code == 200
     assert (
         client.post(
             f"/api/video-sources/{source_id}/jobs",

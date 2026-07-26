@@ -133,6 +133,28 @@ def test_full_processing_rejects_bad_json(client, payload) -> None:
     assert response.json["status"] == "error"
 
 
+def test_full_processing_rejects_invalid_output_extension(client, app) -> None:
+    Path(app.config["UPLOAD_FOLDER"], "source.mp4").write_bytes(b"video")
+    payload = valid_video_json() | {"output_file": "result.txt"}
+    response = client.post("/process_video_async", json=payload)
+    assert response.status_code == 400
+    assert response.json["status"] == "error"
+
+
+def test_storage_cleanup_defaults_and_staged_image_validation(client, monkeypatch) -> None:
+    assert client.post("/api/storage/cleanup").status_code == 200
+    monkeypatch.setattr(
+        "glitchcraft.web.routes.inspect_image",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("invalid image")),
+    )
+    response = client.post(
+        "/api/image-sources",
+        data={"image": (png_file(), "test.png")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+
+
 class ImmediateThread:
     def __init__(self, target, args, **_kwargs):
         self.target = target
@@ -190,6 +212,7 @@ def test_video_full_and_range_responses(client, app) -> None:
     assert partial.data == b"2345"
     assert partial.headers["Content-Range"] == "bytes 2-5/10"
     assert client.get("/video/result.mp4", headers={"Range": "items=1-2"}).status_code == 416
+    assert client.get("/video/result.mp4", headers={"Range": "bytes=20-30"}).status_code == 416
 
 
 def test_task_store_returns_copies() -> None:
