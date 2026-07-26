@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 import uuid
 from pathlib import Path
 from threading import Thread
@@ -15,6 +16,7 @@ from flask import (
     jsonify,
     render_template,
     request,
+    send_file,
     send_from_directory,
     url_for,
 )
@@ -22,19 +24,34 @@ from pydantic import ValidationError
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
-from glitchcraft.contracts.effects import Recipe
+from glitchcraft.contracts.effects import MAX_SEED, Recipe
+from glitchcraft.contracts.image_workflow import ImageRecipeRequest, ImageSourceOptions
 from glitchcraft.contracts.legacy import FullVideoRequest, LegacyParameters, UploadMode
 from glitchcraft.effects.engine import apply_effect_stack
 from glitchcraft.errors import GlitchCraftError
+from glitchcraft.image_assets import (
+    ImageOutputRecord,
+    ImageOutputStore,
+    ImageSourceRecord,
+    ImageSourceStore,
+)
 from glitchcraft.media.ffmpeg import reencode_for_browser
-from glitchcraft.media.image_io import load_image_rgb, save_image_rgb
+from glitchcraft.media.image_io import (
+    SUPPORTED_IMAGE_FORMATS,
+    encode_png,
+    inspect_image,
+    load_image_rgb,
+    save_image_rgb,
+)
 from glitchcraft.media.video import create_video_preview, process_video
 from glitchcraft.tasks import TaskStore
 
 logger = logging.getLogger(__name__)
 bp = Blueprint("glitchcraft", __name__)
 
-IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "bmp", "tiff"})
+IMAGE_EXTENSIONS = frozenset(
+    extension for _, extensions in SUPPORTED_IMAGE_FORMATS.values() for extension in extensions
+)
 VIDEO_EXTENSIONS = frozenset({"mp4", "avi", "mov", "mkv"})
 
 PARAMETER_FIELDS = set(LegacyParameters.model_fields)
@@ -104,6 +121,36 @@ def _task_store() -> TaskStore:
     return cast(TaskStore, current_app.extensions["task_store"])
 
 
+def _source_store() -> ImageSourceStore:
+    return cast(ImageSourceStore, current_app.extensions["image_source_store"])
+
+
+def _output_store() -> ImageOutputStore:
+    return cast(ImageOutputStore, current_app.extensions["image_output_store"])
+
+
+def _json_not_found(asset: str) -> tuple[Response, int]:
+    return jsonify(status="error", message=f"Unknown or expired image {asset}."), 404
+
+
+def _no_store(response: Response) -> Response:
+    response.headers["Cache-Control"] = "no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    return response
+
+
+def _parse_image_request() -> ImageRecipeRequest:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise ValueError("A valid JSON object is required.")
+    return ImageRecipeRequest.model_validate(data)
+
+
+def _process_source(record: ImageSourceRecord, recipe: Recipe) -> bytes:
+    frame = load_image_rgb(record.path)
+    return encode_png(apply_effect_stack(frame, recipe, frame_index=0))
+
+
 def _video_worker(
     store: TaskStore,
     task_id: str,
@@ -141,6 +188,177 @@ def index() -> str:
     return render_template("index.html")
 
 
+@bp.post("/api/image-sources")
+def create_image_source() -> tuple[Response, int]:
+    file = request.files.get("image") or request.files.get("input_file")
+    if file is None or not file.filename:
+        return jsonify(status="error", message="Select an image to upload."), 400
+    unknown_fields = set(request.form) - {"seed"}
+    if unknown_fields:
+        return _validation_error(ValueError("Unknown upload fields."))
+    original_name = secure_filename(file.filename)
+    extension = _extension(original_name)
+    if not original_name or extension not in IMAGE_EXTENSIONS:
+        return jsonify(status="error", message="Unsupported image extension."), 400
+    managed_path = _folder("UPLOAD_FOLDER") / f"image-source-{uuid.uuid4().hex}.{extension}"
+    try:
+        options = ImageSourceOptions.model_validate(
+            {"seed": request.form["seed"]} if "seed" in request.form else {}
+        )
+        file.save(managed_path)
+        metadata = inspect_image(
+            managed_path,
+            extension,
+            int(current_app.config["MAX_IMAGE_PIXELS"]),
+        )
+        seed = options.seed if options.seed is not None else secrets.randbelow(MAX_SEED + 1)
+        source = _source_store().create(
+            path=managed_path,
+            original_name=original_name,
+            display_name=original_name,
+            width=metadata.width,
+            height=metadata.height,
+            image_format=metadata.image_format,
+            mime_type=metadata.mime_type,
+            seed=seed,
+        )
+    except (ValidationError, ValueError) as exc:
+        managed_path.unlink(missing_ok=True)
+        return _validation_error(exc)
+    except GlitchCraftError as exc:
+        managed_path.unlink(missing_ok=True)
+        logger.info("Image source rejected: %s", exc)
+        return jsonify(status="error", message=str(exc)), 400
+    except Exception:
+        managed_path.unlink(missing_ok=True)
+        logger.exception("Unexpected image source upload failure")
+        return jsonify(status="error", message="Image upload failed."), 500
+    return (
+        jsonify(
+            sourceId=source.id,
+            originalName=source.original_name,
+            width=source.width,
+            height=source.height,
+            format=source.image_format,
+            originalUrl=url_for("glitchcraft.serve_image_source", source_id=source.id),
+            seed=source.seed,
+        ),
+        201,
+    )
+
+
+@bp.get("/api/image-sources/<source_id>/original")
+def serve_image_source(source_id: str) -> Response | tuple[Response, int]:
+    try:
+        with _source_store().lease(source_id) as source:
+            response = send_file(
+                source.path,
+                mimetype=source.mime_type,
+                as_attachment=False,
+                conditional=False,
+            )
+            response.headers["Content-Disposition"] = "inline"
+            return _no_store(response)
+    except KeyError:
+        return _json_not_found("source")
+
+
+@bp.post("/api/image-sources/<source_id>/preview")
+def preview_image_source(source_id: str) -> Response | tuple[Response, int]:
+    try:
+        image_request = _parse_image_request()
+        with _source_store().lease(source_id) as source:
+            png = _process_source(source, image_request.recipe)
+        return _no_store(Response(png, mimetype="image/png"))
+    except KeyError:
+        return _json_not_found("source")
+    except (ValidationError, ValueError) as exc:
+        return _validation_error(exc)
+    except GlitchCraftError:
+        logger.exception("Image preview failed for source %s", source_id)
+        return jsonify(status="error", message="Image preview failed."), 500
+    except Exception:
+        logger.exception("Unexpected image preview failure for source %s", source_id)
+        return jsonify(status="error", message="Image preview failed."), 500
+
+
+@bp.post("/api/image-sources/<source_id>/export")
+def export_image_source(source_id: str) -> tuple[Response, int]:
+    output_path: Path | None = None
+    try:
+        image_request = _parse_image_request()
+        with _source_store().lease(source_id) as source:
+            frame = load_image_rgb(source.path)
+            processed = apply_effect_stack(frame, image_request.recipe, frame_index=0)
+            output_path = _folder("OUTPUT_FOLDER") / f"image-output-{uuid.uuid4().hex}.png"
+            save_image_rgb(processed, output_path)
+            base_name = secure_filename(Path(source.display_name).stem) or "image"
+            display_name = f"{base_name}-glitchcraft.png"
+            output = _output_store().create(
+                path=output_path,
+                source_id=source.id,
+                display_name=display_name,
+                recipe_json=image_request.recipe.model_dump_json(by_alias=True),
+                seed=image_request.recipe.seed,
+                width=source.width,
+                height=source.height,
+            )
+    except KeyError:
+        return _json_not_found("source")
+    except (ValidationError, ValueError) as exc:
+        return _validation_error(exc)
+    except GlitchCraftError:
+        if output_path is not None:
+            output_path.unlink(missing_ok=True)
+        logger.exception("Image export failed for source %s", source_id)
+        return jsonify(status="error", message="Image export failed."), 500
+    except Exception:
+        if output_path is not None:
+            output_path.unlink(missing_ok=True)
+        logger.exception("Unexpected image export failure for source %s", source_id)
+        return jsonify(status="error", message="Image export failed."), 500
+    return (
+        jsonify(
+            outputId=output.id,
+            fileName=output.display_name,
+            previewUrl=url_for("glitchcraft.serve_image_output", output_id=output.id),
+            downloadUrl=url_for("glitchcraft.download_image_output", output_id=output.id),
+        ),
+        201,
+    )
+
+
+def _serve_output(output: ImageOutputRecord, *, as_attachment: bool) -> Response:
+    response = send_file(
+        output.path,
+        mimetype=output.mime_type,
+        as_attachment=as_attachment,
+        download_name=output.display_name if as_attachment else None,
+        conditional=False,
+    )
+    if not as_attachment:
+        response.headers["Content-Disposition"] = "inline"
+    return _no_store(response)
+
+
+@bp.get("/api/image-outputs/<output_id>")
+def serve_image_output(output_id: str) -> Response | tuple[Response, int]:
+    try:
+        with _output_store().lease(output_id) as output:
+            return _serve_output(output, as_attachment=False)
+    except KeyError:
+        return _json_not_found("output")
+
+
+@bp.get("/api/image-outputs/<output_id>/download")
+def download_image_output(output_id: str) -> Response | tuple[Response, int]:
+    try:
+        with _output_store().lease(output_id) as output:
+            return _serve_output(output, as_attachment=True)
+    except KeyError:
+        return _json_not_found("output")
+
+
 @bp.post("/upload_preview")
 def upload_preview() -> tuple[Response, int]:
     file = request.files.get("input_file")
@@ -160,6 +378,10 @@ def upload_preview() -> tuple[Response, int]:
                 jsonify(
                     status="success",
                     preview_url=url_for("glitchcraft.download_file", filename=output_filename),
+                    inline_preview_url=url_for(
+                        "glitchcraft.serve_legacy_image", filename=output_filename
+                    ),
+                    download_url=url_for("glitchcraft.download_file", filename=output_filename),
                     seed=recipe.seed,
                 ),
                 200,
@@ -231,6 +453,11 @@ def get_progress(task_id: str) -> tuple[Response, int] | Response:
 @bp.get("/download/<filename>")
 def download_file(filename: str) -> Response:
     return send_from_directory(_folder("OUTPUT_FOLDER"), filename, as_attachment=True)
+
+
+@bp.get("/image/<filename>")
+def serve_legacy_image(filename: str) -> Response:
+    return send_from_directory(_folder("OUTPUT_FOLDER"), filename, as_attachment=False)
 
 
 @bp.get("/video/<filename>")

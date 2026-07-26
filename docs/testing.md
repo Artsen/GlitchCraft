@@ -10,7 +10,7 @@ python check.py
 
 `check.py` runs Ruff formatting, Ruff lint, strict Mypy, Pytest with statement and
 branch coverage, and lightweight repository consistency checks. Coverage must be
-at least 85% for the `glitchcraft` package.
+at least 95% for the `glitchcraft` package.
 
 Focused suites can be run with:
 
@@ -19,8 +19,27 @@ python -m pytest tests/test_effects.py tests/test_randomness.py
 python -m pytest tests/test_contracts.py
 python -m pytest tests/test_routes.py
 python -m pytest tests/test_media.py
+python -m pytest tests/test_image_assets.py tests/test_image_workflow.py
 ```
 
 Tests use synthetic NumPy frames and temporary directories. The narrowly marked
 FFmpeg integration test is skipped with an explicit reason when FFmpeg is not
 available. Pure engine tests never require FFmpeg, Node, Docker, or a browser.
+
+## Browser workflow
+
+Install the locked Node dependencies and Chromium once, then run the separate
+Playwright workflow:
+
+```powershell
+npm ci
+npx playwright install chromium
+npm run test:browser
+```
+
+The browser suite starts the Flask application and generates its image fixture
+in memory. It checks inline original/result rendering, no preview navigation,
+debounced newest-result behavior, explicit export/download, reset, keyboard
+operation, responsive containment at 320/768/1024/desktop widths, and axe results
+with no serious or critical violations. GitHub Actions keeps this browser job
+separate from the fast Python quality job.
