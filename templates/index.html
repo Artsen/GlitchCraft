@@ -32,18 +32,6 @@
   <div class="container py-4">
     <h1 class="text-center mb-4">GlitchCraft</h1>
 
-    <div id="flash-messages">
-      {% with messages = get_flashed_messages() %}
-        {% if messages %}
-          <div class="alert alert-danger" role="alert">
-            {% for message in messages %}
-              <div>{{ message }}</div>
-            {% endfor %}
-          </div>
-        {% endif %}
-      {% endwith %}
-    </div>
-
     <form id="upload-form" enctype="multipart/form-data" class="mb-5">
       <div class="mb-3">
         <label class="form-label">Select Mode:</label>
@@ -372,7 +360,8 @@
           scan_line_darkness: data.scan_line_darkness,
           static_intensity: data.static_intensity,
           flicker_min: data.flicker_min,
-          flicker_max: data.flicker_max
+          flicker_max: data.flicker_max,
+          seed: data.seed
         };
 
         // Show progress UI
@@ -420,6 +409,10 @@
                 $('#process-again-section').show();
 
                 alert('Video processing completed!');
+              } else if (response.status === 'failed') {
+                clearInterval(interval);
+                $('#progress-indicator').hide();
+                alert(response.message || 'Video processing failed.');
               }
             },
             error: function() {
