@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">GlitchCraft provisional signal mark</title>
+  <rect width="64" height="64" rx="14" fill="#11151c"/>
+  <path d="M12 22h17v7H12zm23 0h17v7H35zM18 35h28v7H18z" fill="#86e6cc"/>
+  <path d="M29 17h6v30h-6z" fill="#ff6f91" opacity=".9"/>
+</svg>

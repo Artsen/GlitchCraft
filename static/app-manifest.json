@@ -1,0 +1,26 @@
+{
+  "capabilities": [
+    "image-effects",
+    "video-effects",
+    "seeded-effects",
+    "ordered-effect-recipes",
+    "inline-image-preview",
+    "image-export",
+    "persistent-image-library"
+  ],
+  "defaults": {
+    "apiAddress": "http://127.0.0.1:5000",
+    "webAddress": "http://127.0.0.1:5000"
+  },
+  "descriptor": "Local visual-effects workspace",
+  "endpoints": {
+    "health": "/health",
+    "metadata": "/metadata",
+    "readiness": "/ready"
+  },
+  "icon": "/static/glitchcraft-mark.svg",
+  "id": "glitchcraft",
+  "name": "GlitchCraft",
+  "schemaVersion": 1,
+  "version": "0.1.0"
+}

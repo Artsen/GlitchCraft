@@ -8,7 +8,8 @@ scan, distortion, and signal treatments for images and video.
 The current interface is a transitional Flask/jQuery workspace. Images upload
 once, keep their original visible, update a deterministic processed preview as
 controls change, and create a downloadable PNG only when explicitly exported.
-Video remains on the legacy preview and background-processing path.
+Image sources and explicit exports now have persistent local identity. Video
+remains on the temporary legacy preview and background-processing path.
 
 ## Requirements
 
@@ -34,7 +35,10 @@ python app.py
 ```
 
 Open <http://127.0.0.1:5000>. The default port and existing routes are preserved.
-Uploaded and generated files are temporary and ignored by Git.
+The managed image library defaults to `data/` and is ignored by Git. Configure
+`DATA_ROOT` to move it to another local user-data location. The service has no
+authentication and is intended only for loopback use; do not expose it directly
+to the public internet.
 
 ### Image workflow
 
@@ -45,8 +49,12 @@ Uploaded and generated files are temporary and ignored by Git.
 - Choose **Export PNG**, then explicitly download the managed result.
 
 Automatic previews return temporary PNG bytes and do not create output files.
-Sources and exported outputs use opaque, in-memory identity and expire from
-temporary storage. Their IDs do not survive an application restart.
+Sources and explicit exports use opaque persistent identity and survive restarts
+when the same data root is reused. They remain until explicitly deleted; they
+are not deleted automatically by age.
+
+Machine-readable local discovery is available at `/app-manifest.json`,
+`/metadata`, `/health`, `/ready`, `/api/capabilities`, and `/api/storage`.
 
 ## Validate
 
@@ -64,6 +72,9 @@ statement and branch coverage, and repository consistency checks.
 - [Architecture](docs/architecture.md)
 - [Effect engine](docs/effect-engine.md)
 - [Image workflow and API](docs/image-workflow.md)
+- [Persistent storage](docs/storage.md)
+- [Recovery](docs/recovery.md)
+- [Craft service contract](docs/service-contract.md)
 - [Testing](docs/testing.md)
 - [Product direction](docs/product-direction.md)
 
@@ -71,11 +82,11 @@ The internal recipe contract supports a schema version, root seed, ordered effec
 instances, stable IDs, enabled states, and strict effect-specific parameters.
 User-facing recipe import/export and seed controls are intentionally deferred.
 
-Task, image-source, and output identity remain in memory with no cancellation,
-bounded queue, library, or restart recovery. Storage remains temporary, video
-and audio behavior are unchanged, and true geometric distortion/datamoshing are
-not implemented. jQuery remains the one CDN dependency for the legacy video
-path; Bootstrap and Google Fonts are no longer used.
+Image source and explicit output identity are persistent. Video task state,
+sources, and outputs remain temporary and process-local with no cancellation,
+bounded queue, or restart recovery. Video and audio behavior are unchanged, and
+true geometric distortion/datamoshing are not implemented. jQuery remains the
+one CDN dependency for the legacy video path.
 
 ## License
 

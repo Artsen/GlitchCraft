@@ -15,6 +15,12 @@ The family relationship is a shared precision-oriented shell and interaction
 grammar. GlitchCraft will retain its own signal, interference, and transformation
 identity; another application's visual theme will not be copied wholesale.
 
-This first PR deliberately makes no visual redesign. It establishes inspectable
-recipes, capability metadata, deterministic processing, truthful task state, and
-testable boundaries needed by that future workspace.
+The current sequence deliberately avoids a final visual redesign. It establishes
+inspectable recipes, deterministic processing, persistent image identity, Craft
+discovery metadata, truthful readiness, and testable boundaries needed by that
+future workspace.
+
+A future orchestration dashboard may discover and check GlitchCraft, ColorCraft,
+and Web Video Optimizer through related contracts. It is not implemented here
+and cannot launch or remotely control this service. The family-aligned React
+workspace and proposed 5175/4200 frontend/API split are also deferred.

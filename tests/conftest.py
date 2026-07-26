@@ -20,6 +20,9 @@ def app(tmp_path: Path):
             "UPLOAD_FOLDER": str(tmp_path / "uploads"),
             "OUTPUT_FOLDER": str(tmp_path / "outputs"),
             "PREVIEW_FOLDER": str(tmp_path / "previews"),
+            "DATA_ROOT": str(tmp_path / "data"),
+            "MANIFEST_PATH": str(tmp_path / "data" / "manifest.json"),
+            "TEMPORARY_FOLDER": str(tmp_path / "data" / "temporary"),
         }
     )
     return application

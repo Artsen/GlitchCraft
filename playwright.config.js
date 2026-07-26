@@ -19,6 +19,10 @@ module.exports = defineConfig({
   webServer: {
     command: pythonCommand,
     url: "http://127.0.0.1:5000",
+    env: {
+      ...process.env,
+      GLITCHCRAFT_DATA_ROOT: "test-results/browser-data",
+    },
     reuseExistingServer: false,
     timeout: 30_000,
   },

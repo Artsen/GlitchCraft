@@ -1,0 +1,41 @@
+# Craft service contract
+
+GlitchCraft exposes a local discovery and operations contract compatible with a
+future Craft application dashboard:
+
+- `GET /app-manifest.json` — static identity, version, truthful port-5000
+  defaults, endpoint links, and stable capability slugs.
+- `GET /metadata` — request-derived runtime addresses, schema versions, format
+  and effect metadata, links, and library counts.
+- `GET /health` — lightweight process/route liveness only.
+- `GET /ready` — `ready`, `degraded`, or `not_ready` operational checks.
+- `GET /api/capabilities` — implemented versus currently available image/video
+  capabilities and optional FFmpeg/FFprobe status.
+- `GET /api/storage` — redacted persistent-storage counts, bytes, writability,
+  free space when available, and reconciliation state.
+
+Health does not write storage, mutate the manifest, or invoke FFmpeg. Readiness
+is `not_ready` for core manifest or image-storage failure. Missing FFmpeg,
+backup recovery, or reported orphans produce `degraded` while image work remains
+available. An empty healthy library is `ready`.
+
+The canonical application version is `glitchcraft.version.APP_VERSION`; tests
+prevent drift with the static manifest. The provisional SVG mark is discovery
+support, not final brand identity.
+
+## Trust model
+
+The service has no authentication and is intended for loopback use only. It
+should not be exposed directly to the public internet. User media, manifest
+records, and recipes remain local. Metadata is redacted. No analytics, cloud
+processing, external media service, or broad CORS policy is added.
+
+The current Flask application serves both web and API traffic at
+`http://127.0.0.1:5000`. Ports 5175 and 4200 describe a possible future
+frontend/API split and are not advertised as running services. There is no
+dashboard remote control or application launch contract in this version.
+
+Persistent storage currently covers images only. Video jobs and assets remain
+temporary, task state remains in memory, and audio behavior is unchanged. Saved
+recipe management, WVO handoff, persistent video identity, authentication, and a
+visible library interface are deferred.
