@@ -1,70 +1,65 @@
 # GlitchCraft
 
-This project is a Flask-based application that processes images and videos to add noise effects such as pixelation, glitch effects, distortions, and more. It also supports real-time video streaming and video re-encoding using FFmpeg.
+GlitchCraft is a local Flask prototype for reproducible glitch, noise, pixel,
+scan, distortion, and signal treatments for images and video.
 
-![App Preview](./glitchcraft-ss01.png)
+![App preview](./glitchcraft-ss01.png)
 
-## Features
-- Apply various noise effects to images and videos.
-- Real-time video processing with a preview feature.
-- Support for multiple file types and formats.
-- Automatic file cleanup for uploaded and generated files.
+The current interface is the original Flask/jQuery workflow. The backend now uses
+a typed, deterministic RGB effect engine so the same recipe and seed produce the
+same frame output across runs and processes.
+
+## Requirements
+
+- Python 3.11 or newer
+- FFmpeg on `PATH` for browser-compatible video re-encoding
+
+FFmpeg is not required for effect-engine unit tests.
 
 ## Setup
 
-### Prerequisites
-- Python 3.8+
-- FFmpeg installed on your system.
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+```
 
-#### Installing FFmpeg
-1. **Windows**:
-   - Download FFmpeg from the official site: [https://ffmpeg.org/download.html](https://ffmpeg.org/download.html).
-   - Add the FFmpeg binary to your system PATH:
-     - Extract the FFmpeg folder.
-     - Navigate to the `bin` directory and copy its path.
-     - Add it to the PATH environment variable.
-2. **macOS**:
-   - Install using Homebrew:
-     ```bash
-     brew install ffmpeg
-     ```
-3. **Linux**:
-   - Install via your package manager:
-     ```bash
-     sudo apt update
-     sudo apt install ffmpeg
-     ```
+On macOS or Linux, activate with `source .venv/bin/activate`.
 
-### Installation
-1. Clone this repository:
-   ```bash
-   git clone <repository-url>
-   cd <project-folder>
-   ```
-2. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. Run the application:
-   ```bash
-   python app.py
-   ```
-   
-### Usage
-1. Access the app in your browser at `http://127.0.0.1:5000`.
-2. Upload an image or video and apply noise effects using the interface.
+## Run
 
-### Considerations for FFmpeg
-- **Functionality**: FFmpeg is used to re-encode videos for browser compatibility (H.264 encoding with `+faststart` for streaming).
-- **Licensing**: FFmpeg is licensed under LGPL-2.1+ or GPL-2.0+, depending on how it is built. Ensure you comply with its license:
-  - LGPL builds do not require derivative works to be licensed under GPL.
-  - GPL builds may require any derivative work to comply with GPL terms.
-- **Testing FFmpeg Installation**: To verify that FFmpeg is installed and available on your system, run:
-  ```bash
-  ffmpeg -version
-  ```
-  If you encounter issues, ensure FFmpeg is correctly installed and added to your system PATH.
+```powershell
+python app.py
+```
 
-### License
-This project is licensed under the MIT License. See `LICENSE` for more details.
+Open <http://127.0.0.1:5000>. The default port and existing routes are preserved.
+Uploaded and generated files are temporary and ignored by Git.
 
+## Validate
+
+```powershell
+python check.py
+git diff --check
+```
+
+The validation command runs formatting, lint, strict type checking, tests,
+statement and branch coverage, and repository consistency checks.
+
+## Architecture
+
+- [Architecture](docs/architecture.md)
+- [Effect engine](docs/effect-engine.md)
+- [Testing](docs/testing.md)
+- [Product direction](docs/product-direction.md)
+
+The internal recipe contract supports a schema version, root seed, ordered effect
+instances, stable IDs, enabled states, and strict effect-specific parameters.
+User-facing recipe import/export and seed controls are intentionally deferred.
+
+Task state remains in memory with no cancellation, bounded queue, or restart
+recovery. Storage remains temporary and path-oriented, audio handling is
+unchanged, and true geometric distortion/datamoshing are not implemented.
+
+## License
+
+GlitchCraft is available under the terms in [LICENSE.md](LICENSE.md).
