@@ -16,9 +16,11 @@ grammar. GlitchCraft will retain its own signal, interference, and transformatio
 identity; another application's visual theme will not be copied wholesale.
 
 The current sequence deliberately avoids a final visual redesign. It establishes
-inspectable recipes, deterministic processing, persistent image identity, Craft
-discovery metadata, truthful readiness, and testable boundaries needed by that
-future workspace.
+inspectable recipes, deterministic processing, persistent image and video
+identity, bounded cancellable jobs, Craft discovery metadata, truthful
+readiness, and testable boundaries needed by that future workspace. GlitchCraft
+owns creative treatment; Web Video Optimizer remains the detailed
+delivery-optimization and packaging tool.
 
 A future orchestration dashboard may discover and check GlitchCraft, ColorCraft,
 and Web Video Optimizer through related contracts. It is not implemented here

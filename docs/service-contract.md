@@ -15,7 +15,7 @@ future Craft application dashboard:
   free space when available, and reconciliation state.
 
 Health does not write storage, mutate the manifest, or invoke FFmpeg. Readiness
-is `not_ready` for core manifest or image-storage failure. Missing FFmpeg,
+is `not_ready` for core manifest or image-storage failure. Missing FFmpeg or FFprobe,
 backup recovery, or reported orphans produce `degraded` while image work remains
 available. An empty healthy library is `ready`.
 
@@ -35,7 +35,7 @@ The current Flask application serves both web and API traffic at
 frontend/API split and are not advertised as running services. There is no
 dashboard remote control or application launch contract in this version.
 
-Persistent storage currently covers images only. Video jobs and assets remain
-temporary, task state remains in memory, and audio behavior is unchanged. Saved
-recipe management, WVO handoff, persistent video identity, authentication, and a
-visible library interface are deferred.
+Persistent storage covers image/video sources, explicit outputs, and video job
+state. Readiness reports queue capacity, worker concurrency, manifest migration
+or reconciliation state, and both required video tools. Saved recipe management,
+WVO handoff, authentication, and a visible library interface are deferred.

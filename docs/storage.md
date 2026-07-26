@@ -1,15 +1,17 @@
-# Persistent image storage
+# Persistent media storage
 
-GlitchCraft 0.1.0 uses a configurable managed data root for image sources and
-explicit image outputs:
+GlitchCraft 0.2.0 uses a configurable managed data root:
 
 ```text
 data/
   manifest.json
   manifest.json.bak
   sources/images/
+  sources/videos/
   outputs/images/
+  outputs/videos/
   temporary/
+    video-jobs/
   recovery/
 ```
 
@@ -20,10 +22,10 @@ the manifest are normalized relative POSIX paths; absolute paths,
 traversal, unknown fields, unsupported kinds, inconsistent record IDs, invalid
 dimensions or MIME types, and invalid Recipe v1 snapshots are rejected.
 
-The schema-version-1 manifest contains immutable source metadata and output
-metadata. Output records include the exact ordered recipe and seed used for
-export. Record order has no meaning. Unknown manifest fields are rejected until
-an explicit compatibility policy is introduced for a later schema version.
+Schema version 2 contains discriminated image/video sources and outputs plus
+persistent video jobs. Output and job records include the exact ordered recipe
+and seed. A validated schema-v1 image manifest migrates without data loss; the
+original bytes are preserved privately before only schema v2 is serialized.
 
 ## Lifecycle
 
@@ -54,5 +56,5 @@ byte counts, `temporaryBytes`, `orphanFileCount`, `cleanupAvailable`, and
 `missingRecordCount`, and the nested reconciliation detail are operational
 diagnostics whose values and granularity may vary by platform.
 
-Legacy video uploads, jobs, previews, and outputs remain temporary. They are not
-manifest records and still use the legacy cleanup lifecycle.
+Video completion installs the final MP4 and marks its job completed in one
+manifest mutation. Intermediate job files remain temporary and are never served.

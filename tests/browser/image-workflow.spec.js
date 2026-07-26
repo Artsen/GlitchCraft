@@ -143,3 +143,165 @@ test("invalid image errors stay inline", async ({page}) => {
   await expect(error).toContainText("could not be decoded");
   await expect(page.locator("#image-workspace")).toBeHidden();
 });
+
+test("persistent video UI uploads once, previews a timestamp, and polls its job", async ({
+  page,
+}) => {
+  let previewTimestamp = null;
+  let polls = 0;
+  await page.route("**/api/video-sources", async (route) => {
+    await route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({
+        sourceId: "video-source-1234",
+        originalName: "signal.mp4",
+        width: 640,
+        height: 360,
+        durationSeconds: 4,
+        videoCodec: "h264",
+        hasAudio: true,
+        audioCodec: "aac",
+        seed: 17,
+      }),
+    });
+  });
+  await page.route("**/api/video-sources/*/preview", async (route) => {
+    previewTimestamp = route.request().postDataJSON().timestampSeconds;
+    await route.fulfill({status: 200, contentType: "image/png", body: png});
+  });
+  await page.route("**/api/video-sources/*/jobs", async (route) => {
+    const payload = route.request().postDataJSON();
+    expect(payload.audioMode).toBe("preserve");
+    expect(payload.recipe.seed).toBe(17);
+    await route.fulfill({
+      status: 202,
+      contentType: "application/json",
+      body: JSON.stringify({jobId: "video-job-1234"}),
+    });
+  });
+  await page.route("**/api/video-jobs/video-job-1234", async (route) => {
+    polls += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(
+        polls === 1
+          ? {state: "processing", stage: "processing", progress: 40}
+          : {
+              state: "completed",
+              stage: "completed",
+              progress: 100,
+              outputUrl: "/api/video-outputs/video-output-1234",
+            },
+      ),
+    });
+  });
+  await page.route("**/api/video-outputs/video-output-1234", (route) =>
+    route.fulfill({status: 200, contentType: "video/mp4", body: Buffer.from("video")}),
+  );
+
+  await page.getByLabel("Video").check();
+  await page.setInputFiles("#input_file", {
+    name: "signal.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("synthetic video"),
+  });
+  await page.getByRole("button", {name: "Create video preview"}).click();
+  await expect(page.locator("#preview-section")).toBeVisible();
+  await expect(page.locator("#preview-image")).toHaveAttribute("src", /^blob:/);
+  await expect(page.locator("#video-source-metadata")).toContainText("640 × 360");
+
+  await page.locator("#video-preview-time").fill("1.5");
+  await expect.poll(() => previewTimestamp).toBe(1.5);
+  await page.getByRole("button", {name: "Process full video"}).click();
+  await expect(page.locator("#progress-indicator")).toBeVisible();
+  await expect(page.locator("#video-result")).toBeVisible();
+  await expect(page.locator("#processed-video")).toHaveAttribute(
+    "src",
+    "/api/video-outputs/video-output-1234",
+  );
+  await expect(page.getByRole("link", {name: "Download video"})).toHaveAttribute(
+    "href",
+    "/api/video-outputs/video-output-1234/download",
+  );
+});
+
+test("persistent video processing can be canceled accessibly", async ({page}) => {
+  let canceled = false;
+  await page.route("**/api/video-sources", (route) =>
+    route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({
+        sourceId: "cancel-source",
+        originalName: "cancel.mp4",
+        width: 320,
+        height: 180,
+        durationSeconds: 2,
+        videoCodec: "h264",
+        hasAudio: false,
+        audioCodec: null,
+        seed: 23,
+      }),
+    }),
+  );
+  await page.route("**/api/video-sources/*/preview", (route) =>
+    route.fulfill({status: 200, contentType: "image/png", body: png}),
+  );
+  await page.route("**/api/video-sources/*/jobs", (route) =>
+    route.fulfill({
+      status: 202,
+      contentType: "application/json",
+      body: JSON.stringify({jobId: "cancel-job"}),
+    }),
+  );
+  await page.route("**/api/video-jobs/cancel-job/cancel", async (route) => {
+    canceled = true;
+    await route.fulfill({
+      status: 202,
+      contentType: "application/json",
+      body: JSON.stringify({state: "canceled", stage: "canceled", progress: 30}),
+    });
+  });
+  await page.route("**/api/video-jobs/cancel-job", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        state: canceled ? "canceled" : "processing",
+        stage: canceled ? "canceled" : "processing",
+        progress: 30,
+      }),
+    }),
+  );
+
+  await page.getByLabel("Video").check();
+  await page.setInputFiles("#input_file", {
+    name: "cancel.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("synthetic video"),
+  });
+  await page.getByRole("button", {name: "Create video preview"}).click();
+  await page.getByRole("button", {name: "Process full video"}).click();
+  const cancel = page.getByRole("button", {name: "Cancel processing"});
+  await expect(cancel).toBeVisible();
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => canceled).toBe(true);
+  await expect(page.locator("#progress-indicator")).toBeHidden();
+  await expect(page.locator("#image-notice")).toContainText("Video job canceled");
+
+  await page.setViewportSize({width: 320, height: 800});
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    ),
+  ).toBe(false);
+  const results = await new AxeBuilder({page}).analyze();
+  expect(
+    results.violations.filter((violation) =>
+      ["serious", "critical"].includes(violation.impact),
+    ),
+  ).toEqual([]);
+});

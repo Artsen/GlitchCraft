@@ -49,7 +49,7 @@ def valid_output() -> dict:
 def test_manifest_models_accept_valid_document_and_reject_unknown_fields() -> None:
     document = ManifestDocument.model_validate(
         {
-            "schemaVersion": 1,
+            "schemaVersion": 2,
             "sources": {"abcdefghijklmnop": valid_source()},
             "outputs": {"qrstuvwxyzABCDEF": valid_output()},
         }
@@ -82,10 +82,10 @@ def test_managed_paths_reject_absolute_traversal_and_wrong_boundaries(
 
 def test_manifest_rejects_schema_keys_and_embedded_recipe_errors() -> None:
     with pytest.raises(ValidationError):
-        ManifestDocument.model_validate({"schemaVersion": 2})
+        ManifestDocument.model_validate({"schemaVersion": 3})
     with pytest.raises(ValidationError):
         ManifestDocument.model_validate(
-            {"schemaVersion": 1, "sources": {"different": valid_source()}}
+            {"schemaVersion": 2, "sources": {"different": valid_source()}}
         )
     output = valid_output()
     output["recipe"] = {"schemaVersion": 1, "seed": -1, "effects": []}
@@ -116,7 +116,7 @@ def test_manifest_rejects_naive_dates_and_non_normal_paths() -> None:
         ImageSourceRecord.model_validate(source)
     with pytest.raises(ValidationError):
         ManifestDocument.model_validate(
-            {"schemaVersion": 1, "outputs": {"different": valid_output()}}
+            {"schemaVersion": 2, "outputs": {"different": valid_output()}}
         )
 
 
@@ -142,7 +142,7 @@ def test_asset_metadata_requires_utc_and_consistent_formats() -> None:
 def test_atomic_writer_creates_stable_primary_and_backup(tmp_path: Path) -> None:
     path = tmp_path / "manifest.json"
     writer = AtomicManifestWriter(path, tmp_path / "manifest.json.bak")
-    empty = ManifestDocument(schema_version=1)
+    empty = ManifestDocument(schema_version=2)
     writer.write(empty)
     first = path.read_bytes()
     assert load_manifest(path) == empty
@@ -150,7 +150,7 @@ def test_atomic_writer_creates_stable_primary_and_backup(tmp_path: Path) -> None
 
     changed = ManifestDocument.model_validate(
         {
-            "schemaVersion": 1,
+            "schemaVersion": 2,
             "sources": {"abcdefghijklmnop": valid_source()},
         }
     )
@@ -162,7 +162,7 @@ def test_atomic_writer_creates_stable_primary_and_backup(tmp_path: Path) -> None
 def test_failed_atomic_replace_keeps_previous_manifest(tmp_path: Path, monkeypatch) -> None:
     path = tmp_path / "manifest.json"
     writer = AtomicManifestWriter(path, tmp_path / "manifest.json.bak")
-    empty = ManifestDocument(schema_version=1)
+    empty = ManifestDocument(schema_version=2)
     writer.write(empty)
     previous = path.read_bytes()
     original_replace = writer._replace
@@ -177,7 +177,7 @@ def test_failed_atomic_replace_keeps_previous_manifest(tmp_path: Path, monkeypat
         writer.write(
             ManifestDocument.model_validate(
                 {
-                    "schemaVersion": 1,
+                    "schemaVersion": 2,
                     "sources": {"abcdefghijklmnop": valid_source()},
                 }
             )
@@ -196,7 +196,7 @@ def test_manifest_read_and_temporary_write_failures_are_typed(tmp_path: Path, mo
         lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("interrupted")),
     )
     with pytest.raises(ManifestWriteError):
-        writer.write(ManifestDocument(schema_version=1))
+        writer.write(ManifestDocument(schema_version=2))
     assert not list(tmp_path.glob(".manifest-*.tmp"))
 
 
@@ -214,7 +214,7 @@ def test_backup_recovery_and_both_invalid_are_non_destructive(tmp_path: Path) ->
     recovered = ImageAssetRepository(tmp_path / "data", primary, tmp_path / "data" / "temporary")
     assert recovered.available
     assert recovered.last_report.recovered_from_backup
-    assert load_manifest(primary).schema_version == 1
+    assert load_manifest(primary).schema_version == 2
     assert list(recovered.recovery_folder.glob("reconciliation-*.json"))
 
     primary.write_text("{still-broken", encoding="utf-8")

@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GlitchCraft — Local visual effects</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
   <script defer src="{{ url_for('static', filename='app.js') }}"></script>
 </head>
 <body>
@@ -220,13 +219,23 @@
       <div class="section-heading">
         <div>
           <p class="step-label">Video preview</p>
-          <h2 id="video-preview-heading">Review the first processed frame</h2>
+          <h2 id="video-preview-heading">Review a processed frame</h2>
         </div>
+        <p id="video-source-metadata" class="source-metadata"></p>
+      </div>
+      <div class="file-field">
+        <label for="video-preview-time">Preview time (seconds)</label>
+        <input id="video-preview-time" type="number" min="0" step="0.1" value="0">
       </div>
       <div class="image-stage video-preview-stage">
         <img id="preview-image" alt="Processed preview frame from the uploaded video">
       </div>
       <div class="export-row">
+        <label for="audio-mode">Audio</label>
+        <select id="audio-mode">
+          <option value="preserve">Preserve source audio</option>
+          <option value="remove">Remove audio</option>
+        </select>
         <button id="process-full" type="button" class="action action-primary">Process full video</button>
         <button id="cancel-preview" type="button" class="action action-quiet">Cancel</button>
       </div>
@@ -246,7 +255,8 @@
     <section id="progress-indicator" class="progress-panel" aria-live="polite" hidden>
       <h2>Processing video</h2>
       <progress id="progress-bar" value="0" max="100"></progress>
-      <p>Keep this page open while local processing completes.</p>
+      <p id="video-progress-stage">The persistent job can recover after an application restart.</p>
+      <button id="cancel-processing" type="button" class="action action-quiet" disabled>Cancel processing</button>
     </section>
   </main>
 </body>

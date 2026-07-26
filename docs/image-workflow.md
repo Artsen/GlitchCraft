@@ -20,7 +20,7 @@ full-resolution image.
 
 `ImageAssetRepository` issues unpredictable opaque identifiers. Browser requests
 contain those IDs rather than server paths or managed filenames. A
-schema-version-1 manifest persists records and output recipe snapshots. Sources
+schema-version-2 manifest persists records and output recipe snapshots. Sources
 and outputs survive restart with the same data root and remain until explicit
 deletion. Age cleanup never removes manifest-referenced image files.
 
@@ -55,5 +55,6 @@ export, and error state. A 175 ms debounce limits slider requests. An
 `AbortController` cancels prior requests, a monotonically increasing revision
 rejects late results, and replaced object URLs are revoked.
 
-jQuery remains CDN-hosted for the legacy video path. The planned family-aligned
-React workspace, visible library, and final jQuery removal remain future work.
+The legacy video endpoints remain for compatibility, but the current interface
+uses dependency-free browser APIs. A family-aligned React workspace and visible
+library remain future work.

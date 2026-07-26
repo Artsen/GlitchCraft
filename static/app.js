@@ -30,7 +30,10 @@
     debounceTimer: null,
     exporting: false,
     error: null,
-    videoPreview: null,
+    videoSource: null,
+    videoJobId: null,
+    videoPollTimer: null,
+    videoPreviewUrl: null,
   };
 
   // Kept inspectable while this transitional interface remains in one script.
@@ -188,11 +191,12 @@
   }
 
   function schedulePreview() {
-    if (!imageState.sourceId || currentMode() !== "image") {
-      return;
-    }
     window.clearTimeout(imageState.debounceTimer);
-    imageState.debounceTimer = window.setTimeout(requestPreview, 175);
+    if (currentMode() === "image" && imageState.sourceId) {
+      imageState.debounceTimer = window.setTimeout(requestPreview, 175);
+    } else if (currentMode() === "video" && imageState.videoSource) {
+      imageState.debounceTimer = window.setTimeout(requestVideoPreview, 175);
+    }
   }
 
   async function uploadImageSource() {
@@ -326,95 +330,143 @@
       `${form.elements.pixel_size.value} px`;
   }
 
-  function submitVideoPreview() {
-    if (!window.jQuery) {
-      window.alert("Video controls require the remaining legacy jQuery dependency.");
+  async function submitVideoPreview() {
+    const file = fileInput.files[0];
+    if (!file) {
+      setNotice("Choose a video before continuing.", "error");
       return;
     }
-    const data = new FormData(form);
-    progressPanel.hidden = false;
-    progressBar.value = 0;
-    window.jQuery.ajax({
-      url: "/upload_preview",
-      type: "POST",
-      data,
-      contentType: false,
-      processData: false,
-      success(response) {
-        progressPanel.hidden = true;
-        if (response.status !== "success") {
-          window.alert(response.message);
-          return;
-        }
-        imageState.videoPreview = response;
-        document.querySelector("#preview-image").src = response.preview_image;
-        document.querySelector("#preview-section").hidden = false;
-      },
-      error(xhr) {
-        progressPanel.hidden = true;
-        window.alert(xhr.responseJSON?.message || "Video preview failed.");
-      },
-    });
+    submitButton.disabled = true;
+    uploadStatus.textContent = "Inspecting and storing video…";
+    const body = new FormData();
+    body.append("video", file);
+    try {
+      const response = await fetch("/api/video-sources", {method: "POST", body});
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, "The video could not be uploaded."));
+      }
+      const source = await response.json();
+      imageState.videoSource = source;
+      imageState.seed = source.seed;
+      document.querySelector("#video-source-metadata").textContent =
+        `${source.originalName} · ${source.width} × ${source.height} · ` +
+        `${source.durationSeconds.toFixed(2)}s · ${source.videoCodec}` +
+        (source.hasAudio ? ` · audio: ${source.audioCodec}` : " · no audio");
+      const timeInput = document.querySelector("#video-preview-time");
+      timeInput.max = String(Math.max(0, source.durationSeconds - 0.001));
+      document.querySelector("#preview-section").hidden = false;
+      await requestVideoPreview();
+      setNotice("");
+    } catch (error) {
+      setNotice(error.message, "error");
+    } finally {
+      submitButton.disabled = false;
+      uploadStatus.textContent = "";
+    }
   }
 
-  function processFullVideo() {
-    const data = imageState.videoPreview;
-    if (!data || !window.jQuery) {
+  async function requestVideoPreview() {
+    const source = imageState.videoSource;
+    if (!source) {
       return;
     }
-    const requestFields = [
-      "input_file", "output_file", "amount", "strength", "pixel_size",
-      "monochromatic", "glitch", "distortion", "color_bleed", "scan_lines",
-      "static", "flicker", "glitch_count", "glitch_shift", "distortion_x",
-      "distortion_y", "color_bleed_shift", "scan_line_gap",
-      "scan_line_darkness", "static_intensity", "flicker_min", "flicker_max",
-      "seed",
-    ];
-    const payload = {};
-    requestFields.forEach((field) => {
-      payload[field] = data[field];
-    });
-    progressPanel.hidden = false;
-    progressBar.value = 0;
-    window.jQuery.ajax({
-      url: "/process_video_async",
-      type: "POST",
-      data: JSON.stringify(payload),
-      contentType: "application/json",
-      success(response) {
-        pollVideoProgress(response.task_id);
-      },
-      error() {
-        progressPanel.hidden = true;
-        window.alert("Error initiating video processing.");
-      },
-    });
+    try {
+      const response = await fetch(
+        `/api/video-sources/${encodeURIComponent(source.sourceId)}/preview`,
+        {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            recipe: buildRecipe(),
+            timestampSeconds: Number(document.querySelector("#video-preview-time").value),
+          }),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, "Video preview failed."));
+      }
+      const blob = await response.blob();
+      if (imageState.videoPreviewUrl) {
+        URL.revokeObjectURL(imageState.videoPreviewUrl);
+      }
+      imageState.videoPreviewUrl = URL.createObjectURL(blob);
+      document.querySelector("#preview-image").src = imageState.videoPreviewUrl;
+    } catch (error) {
+      setNotice(error.message, "error");
+    }
   }
 
-  function pollVideoProgress(taskId) {
-    const interval = window.setInterval(() => {
-      window.jQuery.getJSON(`/progress/${taskId}`)
-        .done((response) => {
-          progressBar.value = response.progress || 0;
-          if (response.status === "completed") {
-            window.clearInterval(interval);
-            progressPanel.hidden = true;
-            const videoResult = document.querySelector("#video-result");
-            document.querySelector("#processed-video").src = `/video/${response.result}`;
-            document.querySelector("#download-link").href = `/download/${response.result}`;
-            videoResult.hidden = false;
-          } else if (response.status === "failed") {
-            window.clearInterval(interval);
-            progressPanel.hidden = true;
-            window.alert(response.message || "Video processing failed.");
-          }
-        })
-        .fail(() => {
-          window.clearInterval(interval);
-          progressPanel.hidden = true;
-          window.alert("Error fetching progress.");
-        });
-    }, 1000);
+  async function processFullVideo() {
+    if (!imageState.videoSource) {
+      return;
+    }
+    const processButton = document.querySelector("#process-full");
+    const cancelButton = document.querySelector("#cancel-processing");
+    processButton.disabled = true;
+    cancelButton.disabled = false;
+    try {
+      const response = await fetch(
+        `/api/video-sources/${encodeURIComponent(imageState.videoSource.sourceId)}/jobs`,
+        {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            recipe: buildRecipe(),
+            audioMode: document.querySelector("#audio-mode").value,
+          }),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, "Video processing could not start."));
+      }
+      const job = await response.json();
+      imageState.videoJobId = job.jobId;
+      progressPanel.hidden = false;
+      progressBar.value = 0;
+      pollVideoProgress();
+    } catch (error) {
+      processButton.disabled = false;
+      cancelButton.disabled = true;
+      setNotice(error.message, "error");
+    }
+  }
+
+  async function pollVideoProgress() {
+    if (!imageState.videoJobId) {
+      return;
+    }
+    try {
+      const response = await fetch(
+        `/api/video-jobs/${encodeURIComponent(imageState.videoJobId)}`,
+      );
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, "Job status is unavailable."));
+      }
+      const job = await response.json();
+      progressBar.value = job.progress;
+      document.querySelector("#video-progress-stage").textContent =
+        `${job.stage} · ${job.progress}%`;
+      if (job.state === "completed") {
+        progressPanel.hidden = true;
+        document.querySelector("#process-full").disabled = false;
+        document.querySelector("#cancel-processing").disabled = true;
+        document.querySelector("#processed-video").src = job.outputUrl;
+        document.querySelector("#download-link").href = `${job.outputUrl}/download`;
+        document.querySelector("#video-result").hidden = false;
+        return;
+      }
+      if (job.state === "failed" || job.state === "canceled") {
+        progressPanel.hidden = true;
+        document.querySelector("#process-full").disabled = false;
+        document.querySelector("#cancel-processing").disabled = true;
+        setNotice(job.error?.message || `Video job ${job.state}.`, "error");
+        return;
+      }
+      imageState.videoPollTimer = window.setTimeout(pollVideoProgress, 750);
+    } catch (error) {
+      progressPanel.hidden = true;
+      setNotice(error.message, "error");
+    }
   }
 
   form.addEventListener("submit", (event) => {
@@ -454,9 +506,18 @@
   exportButton.addEventListener("click", exportImage);
   newImageButton.addEventListener("click", resetImageWorkspace);
   document.querySelector("#process-full").addEventListener("click", processFullVideo);
+  document.querySelector("#video-preview-time").addEventListener("input", schedulePreview);
+  document.querySelector("#cancel-processing").addEventListener("click", async () => {
+    if (imageState.videoJobId) {
+      await fetch(`/api/video-jobs/${encodeURIComponent(imageState.videoJobId)}/cancel`, {
+        method: "POST",
+      });
+      pollVideoProgress();
+    }
+  });
   document.querySelector("#cancel-preview").addEventListener("click", () => {
     document.querySelector("#preview-section").hidden = true;
-    imageState.videoPreview = null;
+    imageState.videoSource = null;
     fileInput.value = "";
     fileInput.focus();
   });

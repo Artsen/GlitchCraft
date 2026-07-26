@@ -1,0 +1,35 @@
+# Persistent video workflow
+
+`POST /api/video-sources` accepts MP4, MOV, MKV, or AVI once. FFprobe validates
+the first video stream, optional first audio stream, dimensions, duration, frame
+rate, codecs, pixel format, and rotation before the source is persisted.
+Configured duration and pixel limits are then applied.
+
+`POST /api/video-sources/{sourceId}/preview` accepts a Recipe v1 and
+`timestampSeconds`, seeks to that time, and returns temporary PNG bytes. The
+frame index participates in deterministic seeded effects.
+
+`POST /api/video-sources/{sourceId}/jobs` creates a persistent queued job with
+`audioMode` set to `preserve` or `remove`. A bounded worker processes frames into
+an intermediate, then FFmpeg creates H.264/yuv420p/faststart MP4. Preserved audio
+uses the source's first audio stream and AAC at 192 kbps. The worker polls
+cancellation between frames and while FFmpeg runs. Clients poll
+`GET /api/video-jobs/{jobId}` or cancel with
+`POST /api/video-jobs/{jobId}/cancel`.
+
+Completed metadata is available at
+`GET /api/video-outputs/{outputId}/metadata`. The output resource supports GET,
+HEAD, and one byte range: closed (`bytes=0-99`), open-ended (`bytes=100-`), or
+suffix (`bytes=-100`). Multiple or unsatisfiable ranges return 416 with the
+complete size. Streaming uses bounded 64 KiB reads and holds the repository
+lease until the response closes.
+
+The older `/upload_preview`, `/process_video_async`, `/progress/{taskId}`, and
+filename-oriented serving routes remain deprecated compatibility endpoints.
+The current browser UI uses only the persistent APIs above.
+
+OpenCV processes at the probed rate and may normalize variable-frame-rate input
+to constant frame rate. Only the first audio stream is preserved. Subtitles,
+chapters, attachments, multiple audio tracks, and hardware encoding are not
+preserved or implemented. Detailed delivery optimization remains the
+responsibility of Web Video Optimizer.

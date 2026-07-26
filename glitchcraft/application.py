@@ -6,7 +6,8 @@ from typing import Any
 
 from flask import Flask
 
-from glitchcraft.storage.repository import ImageAssetRepository
+from glitchcraft.jobs.manager import VideoJobManager
+from glitchcraft.storage.repository import MediaAssetRepository
 from glitchcraft.tasks import TaskStore
 from glitchcraft.version import APP_VERSION, MANIFEST_SCHEMA_VERSION
 from glitchcraft.web.routes import bp
@@ -37,6 +38,12 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         MAX_IMAGE_PIXELS=40_000_000,
         TEMPORARY_MAXIMUM_AGE=24 * 60 * 60,
         ORPHAN_CLEANUP_MINIMUM_AGE_HOURS=24,
+        MAX_VIDEO_DURATION_SECONDS=60 * 60,
+        MAX_VIDEO_PIXELS=3840 * 2160,
+        VIDEO_JOB_QUEUE_CAPACITY=4,
+        VIDEO_JOB_CONCURRENCY=1,
+        VIDEO_JOB_MAX_ATTEMPTS=2,
+        VIDEO_JOB_AUTOSTART=True,
     )
     if config:
         app.config.update(config)
@@ -48,11 +55,22 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
     for key in ("UPLOAD_FOLDER", "OUTPUT_FOLDER", "PREVIEW_FOLDER", "TEMPORARY_FOLDER"):
         Path(app.config[key]).mkdir(parents=True, exist_ok=True)
     app.extensions["task_store"] = TaskStore()
-    app.extensions["image_repository"] = ImageAssetRepository(
+    repository = MediaAssetRepository(
         data_root=data_root,
         manifest_path=Path(app.config["MANIFEST_PATH"]),
         temporary_folder=Path(app.config["TEMPORARY_FOLDER"]),
         temporary_maximum_age=float(app.config["TEMPORARY_MAXIMUM_AGE"]),
+        video_job_maximum_attempts=int(app.config["VIDEO_JOB_MAX_ATTEMPTS"]),
     )
+    app.extensions["media_repository"] = repository
+    app.extensions["image_repository"] = repository
+    manager = VideoJobManager(
+        repository,
+        capacity=int(app.config["VIDEO_JOB_QUEUE_CAPACITY"]),
+        concurrency=int(app.config["VIDEO_JOB_CONCURRENCY"]),
+    )
+    app.extensions["video_job_manager"] = manager
+    if app.config["VIDEO_JOB_AUTOSTART"] and not app.config.get("TESTING"):
+        manager.start()
     app.register_blueprint(bp)
     return app
