@@ -18,6 +18,8 @@ def repository_consistency() -> None:
         Path("glitchcraft/contracts/effects.py"),
         Path("glitchcraft/effects/registry.py"),
         Path("docs/effect-engine.md"),
+        Path("docs/image-workflow.md"),
+        Path("static/app.js"),
     ]
     missing = [str(path) for path in required if not path.is_file()]
     if missing:

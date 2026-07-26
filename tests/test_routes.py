@@ -77,8 +77,11 @@ def test_successful_image_flow_generates_seed_and_output(client, app) -> None:
     assert response.status_code == 200
     assert response.json["status"] == "success"
     assert isinstance(response.json["seed"], int)
+    assert response.json["inline_preview_url"].startswith("/image/")
+    assert response.json["download_url"] == response.json["preview_url"]
     download = client.get(response.json["preview_url"])
     assert download.status_code == 200
+    assert client.get(response.json["inline_preview_url"]).status_code == 200
     assert list(Path(app.config["OUTPUT_FOLDER"]).glob("*.png"))
 
 

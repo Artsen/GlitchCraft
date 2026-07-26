@@ -29,7 +29,7 @@ dev = [
 include = ["glitchcraft*"]
 
 [tool.pytest.ini_options]
-addopts = "--strict-markers --cov=glitchcraft --cov-branch --cov-report=term-missing --cov-fail-under=85"
+addopts = "--strict-markers --cov=glitchcraft --cov-branch --cov-report=term-missing --cov-fail-under=95"
 testpaths = ["tests"]
 markers = [
   "ffmpeg: requires an FFmpeg executable",
