@@ -16,4 +16,5 @@ cleanup = CleanupScheduler(
 if __name__ == "__main__":
     cleanup.start()
     atexit.register(cleanup.stop)
+    atexit.register(app.extensions["video_job_manager"].shutdown)
     app.run(debug=False)

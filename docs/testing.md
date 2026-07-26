@@ -21,6 +21,7 @@ python -m pytest tests/test_routes.py
 python -m pytest tests/test_media.py
 python -m pytest tests/test_image_assets.py tests/test_image_workflow.py
 python -m pytest tests/test_storage_manifest.py tests/test_service_contract.py
+python -m pytest tests/test_video_workflow.py
 ```
 
 Tests use synthetic NumPy frames and temporary directories. The narrowly marked
@@ -45,8 +46,12 @@ operation, responsive containment at 320/768/1024/desktop widths, and axe result
 with no serious or critical violations. GitHub Actions keeps this browser job
 separate from the fast Python quality job.
 
-Storage tests cover strict path and manifest validation, atomic replacement,
+Storage and video tests cover strict path and manifest validation, v1-to-v2
+migration, atomic replacement,
 backup recovery, dual-manifest failure, concurrent thread mutations, restart-safe
 IDs, reconciliation, deletion rollback, cleanup, and public response redaction.
 Every application fixture overrides the data root, manifest, temporary folder,
 and legacy media locations with test-owned temporary directories.
+The video suite also covers FFprobe translation, finalizer cancellation,
+persistent job transitions/recovery, queue bounds, timestamp previews, and full,
+closed, open-ended, suffix, HEAD, and unsatisfiable byte-range responses.

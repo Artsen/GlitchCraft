@@ -16,6 +16,12 @@ CAPABILITY_SLUGS = (
     "inline-image-preview",
     "image-export",
     "persistent-image-library",
+    "persistent-video-library",
+    "bounded-video-jobs",
+    "video-job-cancellation",
+    "timestamp-video-preview",
+    "audio-preserving-video-export",
+    "http-range-video-streaming",
 )
 SUPPORTED_VIDEO_EXTENSIONS = ("avi", "mkv", "mov", "mp4")
 
@@ -52,7 +58,7 @@ def effect_metadata() -> list[dict[str, Any]]:
 
 
 def capability_details(*, storage_available: bool) -> list[dict[str, Any]]:
-    video_ready = ffmpeg_available()
+    video_ready = ffmpeg_available() and ffprobe_available() and storage_available
     return [
         {"slug": "image-effects", "exists": True, "available": True, "optional": False},
         {
@@ -86,7 +92,48 @@ def capability_details(*, storage_available: bool) -> list[dict[str, Any]]:
             "available": storage_available,
             "optional": False,
         },
-        {"slug": "video-preview", "exists": True, "available": True, "optional": True},
+        {
+            "slug": "persistent-video-library",
+            "exists": True,
+            "available": video_ready,
+            "optional": True,
+        },
+        {
+            "slug": "bounded-video-jobs",
+            "exists": True,
+            "available": video_ready,
+            "optional": True,
+        },
+        {
+            "slug": "video-job-cancellation",
+            "exists": True,
+            "available": video_ready,
+            "optional": True,
+        },
+        {
+            "slug": "timestamp-video-preview",
+            "exists": True,
+            "available": video_ready,
+            "optional": True,
+        },
+        {
+            "slug": "audio-preserving-video-export",
+            "exists": True,
+            "available": video_ready,
+            "optional": True,
+        },
+        {
+            "slug": "http-range-video-streaming",
+            "exists": True,
+            "available": storage_available,
+            "optional": True,
+        },
+        {
+            "slug": "video-preview",
+            "exists": True,
+            "available": video_ready,
+            "optional": True,
+        },
         {
             "slug": "video-full-processing",
             "exists": True,

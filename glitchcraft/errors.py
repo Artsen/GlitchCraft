@@ -28,3 +28,11 @@ class MediaWriteError(GlitchCraftError):
 
 class ExternalToolError(GlitchCraftError):
     """An external media tool failed."""
+
+
+class ProcessingCanceled(GlitchCraftError):
+    """A cooperative media operation was canceled."""
+
+
+class QueueCapacityError(GlitchCraftError):
+    """The bounded background queue cannot accept more work."""

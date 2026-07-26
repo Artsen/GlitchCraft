@@ -1,6 +1,6 @@
 # Storage recovery and reconciliation
 
-Startup creates an empty schema-version-1 manifest when no managed state exists.
+Startup creates an empty schema-version-2 manifest when no managed state exists.
 A valid primary loads normally. If the primary is missing or invalid and the
 backup is valid, GlitchCraft restores the primary without overwriting the
 last-known-good backup, records a redacted warning, writes a private recovery
@@ -20,6 +20,12 @@ Reconciliation uses deterministic rules:
   metadata reports `sourceAvailable: false`;
 - unreferenced source and output files are reported as orphans and are not
   deleted automatically.
+
+Validated schema-v1 manifests migrate to v2 after a private pre-migration copy is
+written. Unknown or invalid versions are never overwritten. Queued jobs remain
+queued after restart. Interrupted preparing, processing, or muxing jobs are
+requeued with a persisted attempt and recovery marker; cancellation requests are
+honored, and jobs beyond the configured recovery-attempt limit fail cleanly.
 
 Startup changes and backup restoration create timestamped JSON reports inside
 `recovery/`. That directory is not served publicly. `/api/storage` exposes only

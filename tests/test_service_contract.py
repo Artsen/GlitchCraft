@@ -62,7 +62,7 @@ def test_metadata_is_request_derived_redacted_and_truthful(client, app) -> None:
         "apiAddress": "http://127.0.0.1:5000",
         "localOnly": True,
     }
-    assert payload["storageSchemaVersion"] == 1
+    assert payload["storageSchemaVersion"] == 2
     assert payload["recipeSchemaVersion"] == 1
     assert set(payload["effectTypes"])
     assert str(app.config["DATA_ROOT"]) not in serialized
@@ -130,7 +130,9 @@ def test_capabilities_are_structured_and_do_not_overclaim(client) -> None:
     payload = response.json
     slugs = {item["slug"] for item in payload["capabilities"]}
     assert set(CAPABILITY_SLUGS).issubset(slugs)
-    assert "persistent-video-library" not in json.dumps(payload)
+    assert "persistent-video-library" in json.dumps(payload)
+    assert "video-job-cancellation" in slugs
+    assert "bounded-video-jobs" in slugs
     assert "audio-preservation" not in json.dumps(payload)
     assert payload["outputFormats"] == [{"format": "PNG", "mimeType": "image/png"}]
 

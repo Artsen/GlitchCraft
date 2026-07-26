@@ -5,11 +5,17 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
-from glitchcraft.storage.contracts import ManifestDocument
+from glitchcraft.storage.contracts import (
+    ManifestDocument,
+    ManifestDocumentV1,
+    ManifestDocumentV2,
+)
 from glitchcraft.storage.errors import (
     ManifestReadError,
     ManifestValidationError,
@@ -22,16 +28,54 @@ def serialize_manifest(manifest: ManifestDocument) -> bytes:
     return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode()
 
 
-def load_manifest(path: Path) -> ManifestDocument:
+@dataclass(frozen=True)
+class LoadedManifest:
+    """A validated current manifest plus safe migration metadata."""
+
+    document: ManifestDocumentV2
+    source_schema_version: int
+    raw_bytes: bytes
+
+    @property
+    def migrated(self) -> bool:
+        return self.source_schema_version != self.document.schema_version
+
+
+def load_manifest_versioned(path: Path) -> LoadedManifest:
     try:
         raw = path.read_bytes()
     except OSError as exc:
         raise ManifestReadError("The storage manifest could not be read.") from exc
     try:
-        value = json.loads(raw)
-        return ManifestDocument.model_validate(value)
+        value: Any = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError, ValidationError) as exc:
         raise ManifestValidationError("The storage manifest is invalid.") from exc
+    if not isinstance(value, dict):
+        raise ManifestValidationError("The storage manifest is invalid.")
+    schema_version = value.get("schemaVersion")
+    try:
+        if schema_version == 2:
+            document = ManifestDocumentV2.model_validate(value)
+        elif schema_version == 1:
+            legacy = ManifestDocumentV1.model_validate(value)
+            document = ManifestDocumentV2(
+                sources=legacy.sources,
+                outputs=legacy.outputs,
+                jobs={},
+            )
+        else:
+            raise ManifestValidationError("The manifest schema version is unsupported.")
+    except ValidationError as exc:
+        raise ManifestValidationError("The storage manifest is invalid.") from exc
+    return LoadedManifest(
+        document=document,
+        source_schema_version=int(schema_version),
+        raw_bytes=raw,
+    )
+
+
+def load_manifest(path: Path) -> ManifestDocument:
+    return load_manifest_versioned(path).document
 
 
 class AtomicManifestWriter:

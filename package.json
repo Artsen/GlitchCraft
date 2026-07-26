@@ -2,6 +2,7 @@
   "name": "glitchcraft-browser-tests",
   "private": true,
   "scripts": {
+    "test": "playwright test",
     "test:browser": "playwright test"
   },
   "devDependencies": {

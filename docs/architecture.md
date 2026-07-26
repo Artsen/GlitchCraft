@@ -9,11 +9,12 @@ The package boundaries are:
 
 - `contracts`: strict recipe and legacy-request validation.
 - `effects`: metadata, isolated randomness, operations, and ordered execution.
-- `media`: Pillow/OpenCV color boundaries, file I/O, and FFmpeg invocation.
+- `media`: Pillow/OpenCV boundaries plus strict FFprobe and cancellable FFmpeg adapters.
+- `jobs`: bounded worker coordination backed by persistent video job records.
 - `web`: compatibility routes and request-to-recipe translation.
-- `tasks`: the temporary thread-safe in-memory video task store.
+- `tasks`: deprecated in-memory compatibility state for legacy video routes.
 - `storage`: strict manifest contracts, atomic persistence, path ownership,
-  leases, reconciliation, deletion, metrics, and cleanup for image assets.
+  leases, reconciliation, deletion, metrics, and cleanup for media and video jobs.
 - `service_contract`: static capability slugs and runtime availability metadata.
 - `cleanup`: launcher-owned expiration of temporary legacy media files.
 
@@ -25,7 +26,8 @@ Image sources and explicit outputs live in a versioned managed library and retai
 opaque identity across restarts. Manifest mutations are serialized by a process
 reentrant lock; multiple writer processes sharing a data root are not supported.
 
-Video task and asset identity remains process-local. A restart loses video job
-status, and there is no bounded queue, cancellation, or persistent video library.
+Video source, output, and job identity persists. The factory constructs a bounded
+worker manager; import itself does not start work, and test configurations can
+disable autostart. Processing and muxing poll persisted cancellation state.
 The current Flask process serves the interface and API together on port 5000. A
 future 5175/4200 frontend/API split is a plan, not current behavior.

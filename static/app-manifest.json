@@ -6,7 +6,13 @@
     "ordered-effect-recipes",
     "inline-image-preview",
     "image-export",
-    "persistent-image-library"
+    "persistent-image-library",
+    "persistent-video-library",
+    "bounded-video-jobs",
+    "video-job-cancellation",
+    "timestamp-video-preview",
+    "audio-preserving-video-export",
+    "http-range-video-streaming"
   ],
   "defaults": {
     "apiAddress": "http://127.0.0.1:5000",
@@ -22,5 +28,5 @@
   "id": "glitchcraft",
   "name": "GlitchCraft",
   "schemaVersion": 1,
-  "version": "0.1.0"
+  "version": "0.2.0"
 }
