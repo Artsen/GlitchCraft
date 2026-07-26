@@ -7,6 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from flask import Flask
 from pydantic import ValidationError
@@ -20,9 +21,9 @@ from glitchcraft.errors import (
 )
 from glitchcraft.jobs.contracts import VideoJobRequest, VideoPreviewRequest
 from glitchcraft.jobs.manager import VideoJobManager
-from glitchcraft.media.ffmpeg import finalize_video
+from glitchcraft.media.ffmpeg import finalize_video, reencode_for_browser
 from glitchcraft.media.probe import VideoMetadata, probe_video
-from glitchcraft.media.video import process_video
+from glitchcraft.media.video import create_video_preview_at, process_video
 from glitchcraft.storage.contracts import (
     AudioMode,
     ManifestDocument,
@@ -352,6 +353,10 @@ def test_probe_adapter_success_and_controlled_failures(
     payload["streams"][0]["tags"] = {"rotate": "90"}
     with pytest.raises(MediaReadError):
         probe_video(tmp_path / "rotated.mp4")
+    payload["streams"][0]["tags"] = {}
+    payload["streams"][0]["avg_frame_rate"] = "0/0"
+    with pytest.raises(MediaReadError):
+        probe_video(tmp_path / "invalid-rate.mp4")
     monkeypatch.setattr(
         "glitchcraft.media.probe.subprocess.run",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(FileNotFoundError()),
@@ -466,6 +471,71 @@ def test_finalizer_success_failure_and_cancellation(
         )
 
 
+def test_legacy_reencoder_success_and_controlled_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    temporary = tmp_path / "source_h264.mp4"
+
+    def succeed(*_args, **_kwargs):
+        temporary.write_bytes(b"encoded")
+        return subprocess.CompletedProcess([], 0)
+
+    monkeypatch.setattr("glitchcraft.media.ffmpeg.subprocess.run", succeed)
+    reencode_for_browser(source)
+    assert source.read_bytes() == b"encoded"
+    monkeypatch.setattr(
+        "glitchcraft.media.ffmpeg.subprocess.run",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            subprocess.CalledProcessError(1, ["ffmpeg"])
+        ),
+    )
+    with pytest.raises(ExternalToolError):
+        reencode_for_browser(source)
+    assert not temporary.exists()
+
+
+class TimestampCapture:
+    def __init__(self) -> None:
+        self.position = 0.0
+
+    def isOpened(self) -> bool:
+        return True
+
+    def set(self, _property: int, value: float) -> bool:
+        self.position = value
+        return True
+
+    def read(self):
+        return True, np.zeros((2, 3, 3), dtype=np.uint8)
+
+    def get(self, property_id: int) -> float:
+        if property_id == 1:
+            return 19
+        return 10
+
+    def release(self) -> None:
+        pass
+
+
+def test_timestamp_preview_seeks_and_uses_actual_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = TimestampCapture()
+    monkeypatch.setattr("glitchcraft.media.video.cv2.VideoCapture", lambda _path: capture)
+    output = tmp_path / "preview.png"
+    frame_index = create_video_preview_at(
+        tmp_path / "source.mp4",
+        output,
+        Recipe(seed=1),
+        timestamp_seconds=1.5,
+    )
+    assert capture.position == 1500
+    assert frame_index == 18
+    assert output.is_file()
+
+
 def test_manager_processes_and_cancels_persistent_jobs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -476,6 +546,7 @@ def test_manager_processes_and_cancels_persistent_jobs(
     )
 
     def fake_process(_source, destination, _recipe, **kwargs):
+        assert not kwargs["cancellation_check"]()
         kwargs["progress_hook"](1, 1)
         destination.write_bytes(b"intermediate")
 
@@ -488,6 +559,16 @@ def test_manager_processes_and_cancels_persistent_jobs(
     manager = VideoJobManager(repo, capacity=1)
     manager._run(job.id)
     assert repo.get_video_job(job.id).state == VideoJobState.COMPLETED
+
+    invalid_profile = repo.create_video_job(
+        source_id=source.id, recipe=Recipe(seed=7), audio_mode=AudioMode.REMOVE
+    )
+    monkeypatch.setattr(
+        "glitchcraft.jobs.manager.probe_video",
+        lambda _path: metadata(audio=True),
+    )
+    manager._run(invalid_profile.id)
+    assert repo.get_video_job(invalid_profile.id).state == VideoJobState.FAILED
 
     queued = repo.create_video_job(
         source_id=source.id, recipe=Recipe(seed=7), audio_mode=AudioMode.REMOVE
@@ -833,11 +914,31 @@ def test_video_http_streaming_outputs_and_controlled_errors(
         == 400
     )
     app.config["MAX_VIDEO_PIXELS"] = 3840 * 2160
+    monkeypatch.setattr(
+        "glitchcraft.web.routes.probe_video",
+        lambda _path: metadata().model_copy(update={"container": "avi"}),
+    )
+    assert (
+        client.post(
+            "/api/video-sources",
+            data={"video": (BytesIO(b"video"), "mismatch.mp4")},
+        ).status_code
+        == 400
+    )
+    monkeypatch.setattr("glitchcraft.web.routes.probe_video", lambda _path: metadata())
+    assert (
+        client.post(
+            "/api/video-sources",
+            data={"video": (BytesIO(b"video"), "seed.mp4"), "seed": "-1"},
+        ).status_code
+        == 400
+    )
     assert client.get("/api/video-sources?unknown=1").status_code == 400
     assert client.get("/api/video-sources/missing").status_code == 404
     assert client.get(f"/api/video-sources/{source_id}?unknown=1").status_code == 400
     assert client.get("/api/video-sources/missing/original").status_code == 404
     assert client.get("/api/video-sources/missing/download").status_code == 404
+    assert client.get(f"/api/video-sources/{source_id}/original?unknown=1").status_code == 400
     original = client.get(f"/api/video-sources/{source_id}/original")
     assert original.data == b"video"
     original.close()
@@ -915,6 +1016,7 @@ def test_video_http_streaming_outputs_and_controlled_errors(
     assert client.get("/api/video-outputs/missing/metadata").status_code == 404
     assert client.get("/api/video-outputs/missing/download").status_code == 404
     assert client.get("/api/video-outputs?unknown=1").status_code == 400
+    assert client.get(f"/api/video-outputs/{output.id}?unknown=1").status_code == 400
     assert client.delete("/api/video-outputs/missing").status_code == 404
     assert client.get("/api/video-jobs/missing").status_code == 404
     assert client.post("/api/video-jobs/missing/cancel").status_code == 404
@@ -930,6 +1032,8 @@ def test_video_http_streaming_outputs_and_controlled_errors(
         json={"recipe": recipe, "audioMode": "remove"},
     )
     assert response.status_code == 429
+    failed_jobs = client.get("/api/video-jobs?state=failed").json["jobs"]
+    assert failed_jobs[0]["error"]["code"] == "queue_full"
     assert (
         client.post(
             f"/api/video-sources/{source_id}/jobs",
@@ -960,9 +1064,17 @@ def test_video_http_streaming_outputs_and_controlled_errors(
     repo.request_video_job_cancellation(active.id)
     assert client.delete(f"/api/video-sources/{source_id}").status_code == 409
     assert client.delete(f"/api/video-outputs/{output.id}").status_code == 200
+    unavailable_output = client.get(f"/api/video-jobs/{job.id}").json
+    assert unavailable_output["outputAvailable"] is False
     assert client.delete(f"/api/video-sources/{source_id}?cascade=maybe").status_code == 400
     assert client.delete(f"/api/video-sources/{source_id}?cascade=true").status_code == 200
     assert client.delete("/api/video-sources/missing?cascade=true").status_code == 404
+
+    repo._available = False
+    assert client.get("/api/video-sources").status_code == 503
+    assert client.get("/api/video-jobs").status_code == 503
+    assert client.get("/api/video-outputs").status_code == 503
+    repo._available = True
 
 
 def test_video_delete_leases_and_manifest_rollback(
