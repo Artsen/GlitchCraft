@@ -39,3 +39,11 @@ Persistent storage covers image/video sources, explicit outputs, and video job
 state. Readiness reports queue capacity, worker concurrency, manifest migration
 or reconciliation state, and both required video tools. Saved recipe management,
 WVO handoff, authentication, and a visible library interface are deferred.
+
+Application version 0.2.1 advertises video-job contract v2 and the
+`video-render-telemetry` capability. `/metadata` publishes supported phase
+codes, the client-polling model, a four-Hz runtime update target, FFmpeg
+program-progress support, and redacted queue totals. The capability is available
+only when persistent video processing and its manager are available. Discovery
+never exposes sample buffers, thread names, executable paths, or raw process
+output.

@@ -149,6 +149,7 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
 }) => {
   let previewTimestamp = null;
   let polls = 0;
+  let submissions = 0;
   await page.route("**/api/video-sources", async (route) => {
     await route.fulfill({
       status: 201,
@@ -171,34 +172,161 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
     await route.fulfill({status: 200, contentType: "image/png", body: png});
   });
   await page.route("**/api/video-sources/*/jobs", async (route) => {
+    submissions += 1;
     const payload = route.request().postDataJSON();
     expect(payload.audioMode).toBe("preserve");
     expect(payload.recipe.seed).toBe(17);
     await route.fulfill({
       status: 202,
       contentType: "application/json",
-      body: JSON.stringify({jobId: "video-job-1234"}),
+      body: JSON.stringify({
+        jobId: submissions === 1 ? "video-job-1234" : "video-job-5678",
+      }),
     });
   });
   await page.route("**/api/video-jobs/video-job-1234", async (route) => {
     polls += 1;
+    const telemetry = {
+      phaseLabel: "Applying effects",
+      progress: 23,
+      updatedAt: "2026-07-26T06:10:30Z",
+      stale: false,
+      enabledEffectCount: 3,
+      enabledEffectTypes: ["noise", "horizontal_glitch", "scan_lines"],
+      audioMode: "preserve",
+      attempt: 1,
+      recoveredAfterRestart: false,
+      queuePosition: null,
+      jobsAhead: null,
+      activeWorkers: 1,
+      workerConcurrency: 1,
+      queueCapacity: 4,
+      framesProcessed: 842,
+      totalFrames: 3600,
+      sourceFrameRate: "30/1",
+      processedDurationSeconds: 28,
+      sourceDurationSeconds: 120,
+      currentFramesPerSecond: 27.8,
+      averageFramesPerSecond: 27.1,
+      stageElapsedSeconds: 30,
+      totalElapsedSeconds: 31,
+      estimatedRemainingSeconds: 99.2,
+      encodedFrame: null,
+      encodedFramesPerSecond: null,
+      encodedDurationSeconds: null,
+      encodeSpeed: null,
+      outputBytes: null,
+      timingSummary: null,
+    };
+    const responses = [
+      {
+        state: "queued",
+        progress: 0,
+        phase: "waiting",
+        telemetry: {
+          ...telemetry,
+          phase: "waiting",
+          phaseLabel: "Waiting",
+          progress: 0,
+          queuePosition: 3,
+          jobsAhead: 2,
+          activeWorkers: 1,
+          framesProcessed: null,
+          totalFrames: 3600,
+          currentFramesPerSecond: null,
+          averageFramesPerSecond: null,
+          estimatedRemainingSeconds: null,
+        },
+      },
+      {
+        state: "processing",
+        progress: 23,
+        phase: "applying_effects",
+        seed: 17,
+        telemetry: {...telemetry, phase: "applying_effects"},
+      },
+      {
+        state: "processing",
+        progress: 23,
+        phase: "applying_effects",
+        telemetry: {...telemetry, phase: "applying_effects", stale: true},
+      },
+      {
+        state: "muxing",
+        progress: 94,
+        phase: "finalizing_output",
+        telemetry: {
+          ...telemetry,
+          phase: "finalizing_output",
+          phaseLabel: "Finalizing MP4",
+          progress: 94,
+          encodedDurationSeconds: 28,
+          encodeSpeed: 1.4,
+          stageElapsedSeconds: 18,
+          estimatedRemainingSeconds: 53,
+        },
+      },
+      {
+        state: "muxing",
+        progress: 98,
+        phase: "verifying_output",
+        telemetry: {
+          ...telemetry,
+          phase: "verifying_output",
+          phaseLabel: "Verifying output",
+          progress: 98,
+        },
+      },
+      {
+        state: "muxing",
+        progress: 99,
+        phase: "saving_output",
+        telemetry: {
+          ...telemetry,
+          phase: "saving_output",
+          phaseLabel: "Saving output",
+          progress: 99,
+        },
+      },
+      {
+        state: "completed",
+        progress: 100,
+        phase: "completed",
+        outputUrl: "/api/video-outputs/video-output-1234",
+        telemetry: {
+          ...telemetry,
+          phase: "completed",
+          phaseLabel: "Complete",
+          progress: 100,
+          currentFramesPerSecond: null,
+          estimatedRemainingSeconds: null,
+          timingSummary: {
+            framesProcessed: 3600,
+            totalDurationSeconds: 134,
+            outputBytes: 25900000,
+          },
+        },
+      },
+    ];
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(
-        polls === 1
-          ? {state: "processing", stage: "processing", progress: 40}
-          : {
-              state: "completed",
-              stage: "completed",
-              progress: 100,
-              outputUrl: "/api/video-outputs/video-output-1234",
-            },
-      ),
+      body: JSON.stringify(responses[Math.min(polls - 1, responses.length - 1)]),
     });
   });
   await page.route("**/api/video-outputs/video-output-1234", (route) =>
     route.fulfill({status: 200, contentType: "video/mp4", body: Buffer.from("video")}),
+  );
+  await page.route("**/api/video-jobs/video-job-5678", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        state: "queued",
+        phase: "waiting",
+        progress: 0,
+      }),
+    }),
   );
 
   await page.getByLabel("Video").check();
@@ -214,8 +342,38 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
 
   await page.locator("#video-preview-time").fill("1.5");
   await expect.poll(() => previewTimestamp).toBe(1.5);
+  await page.locator("#glitch").check();
+  await page.locator("#scan_lines").check();
   await page.getByRole("button", {name: "Process full video"}).click();
   await expect(page.locator("#progress-indicator")).toBeVisible();
+  await expect(page.locator("#video-progress-heading")).toContainText("2 jobs ahead");
+  await expect(page.locator("#video-progress-heading")).toContainText(
+    "Applying 3 effects — frame 842 of 3,600",
+  );
+  await expect(page.locator("#video-progress-metrics")).toContainText("27.8 fps");
+  await expect(page.locator("#video-progress-metrics")).toContainText("31s elapsed");
+  await expect(page.locator("#video-progress-metrics")).toContainText("about 1m 40s remaining");
+  const detailsSummary = page.getByText("Processing details");
+  await detailsSummary.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#telemetry-effects li")).toHaveText([
+    "Noise",
+    "Horizontal glitch",
+    "Scan lines",
+  ]);
+  await expect(page.locator("#video-progress-stage")).toContainText(
+    "Waiting for a processing update",
+  );
+  await expect(page.locator("#video-progress-heading")).toContainText(
+    "Finalizing MP4 — 00:28 of 02:00",
+  );
+  await expect(page.locator("#video-progress-heading")).toHaveText("Verifying output");
+  await expect(page.locator("#video-progress-stage")).toContainText("Checking codec");
+  await expect(page.locator("#video-progress-heading")).toHaveText("Saving output");
+  await expect(page.locator("#video-progress-heading")).toContainText(
+    "Complete — 3,600 frames in 2m 14s",
+  );
+  await expect(page.locator("#video-progress-metrics")).toContainText("24.7 MB");
   await expect(page.locator("#video-result")).toBeVisible();
   await expect(page.locator("#processed-video")).toHaveAttribute(
     "src",
@@ -224,6 +382,13 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
   await expect(page.getByRole("link", {name: "Download video"})).toHaveAttribute(
     "href",
     "/api/video-outputs/video-output-1234/download",
+  );
+  await page.getByRole("button", {name: "Process full video"}).click();
+  await expect(page.locator("#video-result-heading")).toHaveText("Previous processed video");
+  await expect(page.locator("#video-result")).toBeVisible();
+  await expect(page.locator("#processed-video")).toHaveAttribute(
+    "src",
+    "/api/video-outputs/video-output-1234",
   );
 });
 
@@ -272,6 +437,42 @@ test("persistent video processing can be canceled accessibly", async ({page}) =>
         state: canceled ? "canceled" : "processing",
         stage: canceled ? "canceled" : "processing",
         progress: 30,
+        phase: canceled ? "canceled" : "applying_effects",
+        telemetry: {
+          phase: canceled ? "canceled" : "applying_effects",
+          phaseLabel: canceled ? "Canceled" : "Applying effects",
+          progress: 30,
+          updatedAt: "2026-07-26T06:10:30Z",
+          stale: false,
+          enabledEffectCount: 1,
+          enabledEffectTypes: ["noise"],
+          audioMode: "remove",
+          attempt: 1,
+          recoveredAfterRestart: false,
+          queuePosition: null,
+          jobsAhead: null,
+          activeWorkers: canceled ? 0 : 1,
+          workerConcurrency: 1,
+          queueCapacity: 4,
+          framesProcessed: 10,
+          totalFrames: 60,
+          sourceFrameRate: "30/1",
+          processedDurationSeconds: 0.3,
+          sourceDurationSeconds: 2,
+          currentFramesPerSecond: 20,
+          averageFramesPerSecond: 18,
+          stageElapsedSeconds: 1,
+          totalElapsedSeconds: 1,
+          estimatedRemainingSeconds: 2.5,
+          encodedFrame: null,
+          encodedFramesPerSecond: null,
+          encodedDurationSeconds: null,
+          encodeSpeed: null,
+          outputBytes: null,
+          timingSummary: canceled
+            ? {framesProcessed: 10, totalDurationSeconds: 1, terminalPhase: "canceled"}
+            : null,
+        },
       }),
     }),
   );
@@ -288,9 +489,14 @@ test("persistent video processing can be canceled accessibly", async ({page}) =>
   await expect(cancel).toBeVisible();
   await cancel.focus();
   await page.keyboard.press("Enter");
+  await expect(page.locator("#video-progress-stage")).toContainText(
+    "Canceling after the current frame",
+  );
   await expect.poll(() => canceled).toBe(true);
-  await expect(page.locator("#progress-indicator")).toBeHidden();
-  await expect(page.locator("#image-notice")).toContainText("Video job canceled");
+  await expect(page.locator("#progress-indicator")).toBeVisible();
+  await expect(page.locator("#video-progress-heading")).toContainText(
+    "Canceled — partial files removed",
+  );
 
   await page.setViewportSize({width: 320, height: 800});
   expect(

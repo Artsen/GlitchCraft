@@ -19,6 +19,7 @@ CAPABILITY_SLUGS = (
     "persistent-video-library",
     "bounded-video-jobs",
     "video-job-cancellation",
+    "video-render-telemetry",
     "timestamp-video-preview",
     "audio-preserving-video-export",
     "http-range-video-streaming",
@@ -57,7 +58,9 @@ def effect_metadata() -> list[dict[str, Any]]:
     ]
 
 
-def capability_details(*, storage_available: bool) -> list[dict[str, Any]]:
+def capability_details(
+    *, storage_available: bool, video_manager_running: bool = True
+) -> list[dict[str, Any]]:
     video_ready = ffmpeg_available() and ffprobe_available() and storage_available
     return [
         {"slug": "image-effects", "exists": True, "available": True, "optional": False},
@@ -108,6 +111,12 @@ def capability_details(*, storage_available: bool) -> list[dict[str, Any]]:
             "slug": "video-job-cancellation",
             "exists": True,
             "available": video_ready,
+            "optional": True,
+        },
+        {
+            "slug": "video-render-telemetry",
+            "exists": True,
+            "available": video_ready and video_manager_running,
             "optional": True,
         },
         {

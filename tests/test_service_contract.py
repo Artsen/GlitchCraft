@@ -64,6 +64,10 @@ def test_metadata_is_request_derived_redacted_and_truthful(client, app) -> None:
     }
     assert payload["storageSchemaVersion"] == 2
     assert payload["recipeSchemaVersion"] == 1
+    assert payload["videoJobSchemaVersion"] == 2
+    assert payload["videoJobs"]["pollingModel"] == "client-polling"
+    assert payload["videoJobs"]["runtimeUpdateFrequencyHz"] == 4
+    assert "applying_effects" in payload["videoJobs"]["telemetryPhases"]
     assert set(payload["effectTypes"])
     assert str(app.config["DATA_ROOT"]) not in serialized
     assert "example.png" not in serialized
@@ -128,6 +132,13 @@ def test_readiness_is_not_ready_when_temporary_storage_is_not_writable(
 def test_capabilities_are_structured_and_do_not_overclaim(client) -> None:
     response = client.get("/api/capabilities")
     payload = response.json
+    telemetry = next(
+        item for item in payload["capabilities"] if item["slug"] == "video-render-telemetry"
+    )
+    assert telemetry["slug"] == "video-render-telemetry"
+    assert telemetry["exists"] is True
+    assert telemetry["optional"] is True
+    assert isinstance(telemetry["available"], bool)
     slugs = {item["slug"] for item in payload["capabilities"]}
     assert set(CAPABILITY_SLUGS).issubset(slugs)
     assert "persistent-video-library" in json.dumps(payload)

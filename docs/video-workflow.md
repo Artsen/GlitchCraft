@@ -17,6 +17,21 @@ cancellation between frames and while FFmpeg runs. Clients poll
 `GET /api/video-jobs/{jobId}` or cancel with
 `POST /api/video-jobs/{jobId}/cancel`.
 
+The interface polls detailed telemetry instead of showing only a generic
+percentage. Its concise line distinguishes waiting, preparation, applying the
+complete enabled effect stack to each frame, finalizing MP4, verification,
+transactional saving, and completion. A semantic “Processing details”
+disclosure contains source, recipe, ordered enabled effects, queue, timing,
+attempt, restart, audio, and output-profile information.
+
+Frame totals may be unavailable for unusual media. FFmpeg builds also vary in
+which progress fields they emit, so missing values remain unknown. ETA is an
+estimate and remains unavailable early or while work is stalled. Telemetry is
+polling-based; GlitchCraft does not use WebSockets or server-sent events.
+Screen readers hear phase changes, meaningful progress thresholds, periodic
+long-running updates, and terminal results rather than every frame. A previous
+valid output stays visible while a new render is pending.
+
 Completed metadata is available at
 `GET /api/video-outputs/{outputId}/metadata`. The output resource supports GET,
 HEAD, and one byte range: closed (`bytes=0-99`), open-ended (`bytes=100-`), or

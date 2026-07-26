@@ -17,6 +17,11 @@ from threading import RLock
 from pydantic import ValidationError
 
 from glitchcraft.contracts.effects import Recipe
+from glitchcraft.jobs.telemetry import (
+    VideoJobMilestone,
+    VideoJobPhase,
+    VideoJobTimingSummary,
+)
 from glitchcraft.storage.contracts import (
     CleanupRequest,
     CleanupResult,
@@ -256,6 +261,7 @@ class MediaAssetRepository:
                     job.model_copy(
                         update={
                             "state": VideoJobState.COMPLETED,
+                            "phase": VideoJobPhase.COMPLETED,
                             "output_id": matching_output.id,
                             "progress": 100,
                             "stage": "completed",
@@ -263,6 +269,14 @@ class MediaAssetRepository:
                             "completed_at": now,
                             "error_code": None,
                             "error_message": None,
+                            "milestones": (
+                                *job.milestones[-31:],
+                                VideoJobMilestone(
+                                    phase=VideoJobPhase.COMPLETED,
+                                    timestamp=now,
+                                    progress=100,
+                                ),
+                            ),
                         }
                     ).model_dump()
                 )
@@ -275,12 +289,22 @@ class MediaAssetRepository:
                     job.model_copy(
                         update={
                             "state": VideoJobState.FAILED,
+                            "phase": VideoJobPhase.FAILED,
                             "output_id": None,
                             "stage": "failed",
                             "updated_at": now,
                             "completed_at": now,
                             "error_code": "reconciliation_missing_media",
                             "error_message": "Required persistent media is unavailable.",
+                            "timing_summary": None,
+                            "milestones": (
+                                *job.milestones[-31:],
+                                VideoJobMilestone(
+                                    phase=VideoJobPhase.FAILED,
+                                    timestamp=now,
+                                    progress=job.progress,
+                                ),
+                            ),
                         }
                     ).model_dump()
                 )
@@ -727,6 +751,13 @@ class MediaAssetRepository:
                 audio_mode=audio_mode,
                 created_at=now,
                 updated_at=now,
+                milestones=(
+                    VideoJobMilestone(
+                        phase=VideoJobPhase.WAITING,
+                        timestamp=now,
+                        progress=0,
+                    ),
+                ),
             )
             next_manifest = self._validated_manifest(jobs={**self._manifest.jobs, job_id: record})
             self._writer.write(next_manifest)
@@ -755,6 +786,7 @@ class MediaAssetRepository:
         job_id: str,
         *,
         state: VideoJobState | None = None,
+        phase: VideoJobPhase | None = None,
         progress: int | None = None,
         stage: str | None = None,
         cancellation_requested: bool | None = None,
@@ -762,6 +794,9 @@ class MediaAssetRepository:
         error_message: str | None = None,
         increment_attempt: bool = False,
         recovered_after_restart: bool | None = None,
+        timing_summary: VideoJobTimingSummary | None = None,
+        last_frames_processed: int | None = None,
+        last_total_frames: int | None = None,
     ) -> VideoJobRecord:
         with self._lock:
             current = self.get_video_job(job_id)
@@ -775,6 +810,18 @@ class MediaAssetRepository:
                     changes["started_at"] = now
                 if state.terminal:
                     changes["completed_at"] = now
+            if phase is not None:
+                changes["phase"] = phase
+                if phase != current.phase:
+                    milestone_progress = progress if progress is not None else current.progress
+                    changes["milestones"] = (
+                        *current.milestones[-31:],
+                        VideoJobMilestone(
+                            phase=phase,
+                            timestamp=now,
+                            progress=milestone_progress,
+                        ),
+                    )
             if progress is not None:
                 changes["progress"] = progress
             if stage is not None:
@@ -789,6 +836,12 @@ class MediaAssetRepository:
                 changes["attempt"] = current.attempt + 1
             if recovered_after_restart is not None:
                 changes["recovered_after_restart"] = recovered_after_restart
+            if timing_summary is not None:
+                changes["timing_summary"] = timing_summary
+            if last_frames_processed is not None:
+                changes["last_frames_processed"] = last_frames_processed
+            if last_total_frames is not None:
+                changes["last_total_frames"] = last_total_frames
             record = VideoJobRecord.model_validate(current.model_copy(update=changes).model_dump())
             next_manifest = self._validated_manifest(jobs={**self._manifest.jobs, job_id: record})
             self._writer.write(next_manifest)
@@ -804,6 +857,7 @@ class MediaAssetRepository:
                 return self.update_video_job(
                     job_id,
                     state=VideoJobState.CANCELED,
+                    phase=VideoJobPhase.CANCELED,
                     progress=current.progress,
                     stage="canceled",
                     cancellation_requested=True,
@@ -833,6 +887,9 @@ class MediaAssetRepository:
         frame_rate: str,
         has_audio: bool,
         file_size: int,
+        timing_summary: VideoJobTimingSummary | None = None,
+        last_frames_processed: int | None = None,
+        last_total_frames: int | None = None,
     ) -> VideoOutputRecord:
         with self._lock:
             job = self.get_video_job(job_id)
@@ -862,11 +919,23 @@ class MediaAssetRepository:
                 job.model_copy(
                     update={
                         "state": VideoJobState.COMPLETED,
+                        "phase": VideoJobPhase.COMPLETED,
                         "progress": 100,
                         "stage": "completed",
                         "output_id": output_id,
                         "updated_at": _utc_now(),
                         "completed_at": _utc_now(),
+                        "timing_summary": timing_summary,
+                        "last_frames_processed": last_frames_processed,
+                        "last_total_frames": last_total_frames,
+                        "milestones": (
+                            *job.milestones[-31:],
+                            VideoJobMilestone(
+                                phase=VideoJobPhase.COMPLETED,
+                                timestamp=_utc_now(),
+                                progress=100,
+                            ),
+                        ),
                     }
                 ).model_dump()
             )
@@ -1006,7 +1075,13 @@ class MediaAssetRepository:
                     self.update_video_job(
                         job.id,
                         state=VideoJobState.CANCELED,
+                        phase=VideoJobPhase.CANCELED,
                         stage="canceled",
+                        timing_summary=VideoJobTimingSummary(
+                            frames_processed=job.last_frames_processed,
+                            terminal_phase=VideoJobPhase.CANCELED,
+                            ended_during_phase=job.phase,
+                        ),
                     )
                 )
                 continue
@@ -1015,9 +1090,16 @@ class MediaAssetRepository:
                     self.update_video_job(
                         job.id,
                         state=VideoJobState.FAILED,
+                        phase=VideoJobPhase.FAILED,
                         stage="failed",
                         error_code="restart_attempts_exhausted",
                         error_message="The job exceeded its restart recovery limit.",
+                        timing_summary=VideoJobTimingSummary(
+                            frames_processed=job.last_frames_processed,
+                            terminal_phase=VideoJobPhase.FAILED,
+                            ended_during_phase=job.phase,
+                            error_code="restart_attempts_exhausted",
+                        ),
                     )
                 )
                 continue
@@ -1028,11 +1110,20 @@ class MediaAssetRepository:
                         job.model_copy(
                             update={
                                 "state": VideoJobState.QUEUED,
+                                "phase": VideoJobPhase.WAITING,
                                 "stage": "queued",
                                 "progress": 0,
                                 "updated_at": _utc_now(),
                                 "attempt": job.attempt + 1,
                                 "recovered_after_restart": True,
+                                "milestones": (
+                                    *job.milestones[-31:],
+                                    VideoJobMilestone(
+                                        phase=VideoJobPhase.WAITING,
+                                        timestamp=_utc_now(),
+                                        progress=0,
+                                    ),
+                                ),
                             }
                         ).model_dump()
                     )
