@@ -21,6 +21,7 @@ from glitchcraft.errors import (
 )
 from glitchcraft.jobs.contracts import VideoJobRequest, VideoPreviewRequest
 from glitchcraft.jobs.manager import VideoJobManager
+from glitchcraft.jobs.telemetry import FrameProgressSnapshot, VideoJobPhase
 from glitchcraft.media.ffmpeg import finalize_video, reencode_for_browser
 from glitchcraft.media.probe import VideoMetadata, probe_video
 from glitchcraft.media.video import create_video_preview_at, process_video
@@ -195,11 +196,27 @@ def test_video_output_job_and_manifest_consistency_contracts() -> None:
         "createdAt": now,
         "updatedAt": now,
     }
+    compatible_v2_job = VideoJobRecord.model_validate(base_job)
+    assert compatible_v2_job.phase == VideoJobPhase.WAITING
+    assert compatible_v2_job.milestones == ()
+    assert compatible_v2_job.timing_summary is None
+    legacy_completed = VideoJobRecord.model_validate(
+        base_job
+        | {
+            "state": "completed",
+            "progress": 100,
+            "outputId": "qrstuvwxyzABCDEF",
+            "completedAt": now,
+        }
+    )
+    assert legacy_completed.phase == VideoJobPhase.COMPLETED
     for changes in (
         {"state": "completed", "progress": 99, "completedAt": now},
         {"state": "canceled", "outputId": "qrstuvwxyzABCDEF", "completedAt": now},
         {"state": "failed", "completedAt": now},
         {"errorCode": "wrong", "errorMessage": "wrong"},
+        {"lastFramesProcessed": 5, "lastTotalFrames": 4},
+        {"milestones": [{"phase": "waiting", "timestamp": now, "progress": 0}] * 33},
     ):
         with pytest.raises(ValidationError):
             VideoJobRecord.model_validate(base_job | changes)
@@ -547,7 +564,15 @@ def test_manager_processes_and_cancels_persistent_jobs(
 
     def fake_process(_source, destination, _recipe, **kwargs):
         assert not kwargs["cancellation_check"]()
-        kwargs["progress_hook"](1, 1)
+        kwargs["progress_hook"](
+            FrameProgressSnapshot(
+                frames_processed=1,
+                total_frames=1,
+                current_frame_index=0,
+                source_frame_rate=30,
+                processed_duration_seconds=1 / 30,
+            )
+        )
         destination.write_bytes(b"intermediate")
 
     def fake_finalize(_intermediate, _source, destination, **_kwargs):
@@ -619,6 +644,9 @@ def test_manager_queue_threads_and_failure_paths(
     failed = repo.get_video_job(failing.id)
     assert failed.state == VideoJobState.FAILED
     assert failed.error_code == "video_processing_failed"
+    assert failed.phase == VideoJobPhase.FAILED
+    assert failed.timing_summary is not None
+    assert failed.timing_summary.error_code == "video_processing_failed"
     manager._run(failing.id)
 
     canceled = repo.create_video_job(
@@ -629,7 +657,9 @@ def test_manager_queue_threads_and_failure_paths(
         lambda *_args, **_kwargs: (_ for _ in ()).throw(ProcessingCanceled("canceled")),
     )
     manager._run(canceled.id)
-    assert repo.get_video_job(canceled.id).state == VideoJobState.CANCELED
+    canceled_record = repo.get_video_job(canceled.id)
+    assert canceled_record.state == VideoJobState.CANCELED
+    assert canceled_record.timing_summary is not None
 
     threaded = VideoJobManager(repo)
     threaded.start()
@@ -649,6 +679,26 @@ def test_manager_queue_threads_and_failure_paths(
     monkeypatch.setattr(direct, "_run", stop_after_run)
     direct._worker()
     assert called == ["synthetic"]
+
+
+def test_manager_queue_telemetry_repositions_after_cancellation(tmp_path: Path) -> None:
+    repo = repository(tmp_path)
+    source = add_video(repo, tmp_path)
+    first = repo.create_video_job(
+        source_id=source.id, recipe=Recipe(seed=1), audio_mode=AudioMode.REMOVE
+    )
+    second = repo.create_video_job(
+        source_id=source.id, recipe=Recipe(seed=2), audio_mode=AudioMode.REMOVE
+    )
+    manager = VideoJobManager(repo, capacity=4, concurrency=2)
+    manager.enqueue(first.id)
+    manager.enqueue(second.id)
+    assert manager.telemetry(first.id).queue_position == 1
+    assert manager.telemetry(second.id).jobs_ahead == 1
+    assert manager.telemetry(second.id).worker_concurrency == 2
+    manager.cancel(first.id)
+    assert manager.telemetry(second.id).queue_position == 1
+    assert manager.telemetry(second.id).jobs_ahead == 0
 
 
 def test_restart_recovery_cancellation_attempt_limit_and_queued(
@@ -839,12 +889,24 @@ def test_video_http_upload_preview_jobs_and_range(
     )
     assert response.status_code == 202
     job_id = response.json["jobId"]
-    assert client.get(f"/api/video-jobs/{job_id}").status_code == 200
+    queued = client.get(f"/api/video-jobs/{job_id}")
+    assert queued.status_code == 200
+    assert queued.json["phase"] == "waiting"
+    assert queued.json["telemetry"]["queuePosition"] == 1
+    assert queued.json["telemetry"]["jobsAhead"] == 0
+    assert queued.json["telemetry"]["enabledEffectCount"] == 0
     canceled = client.post(f"/api/video-jobs/{job_id}/cancel")
     assert canceled.status_code == 202
     assert canceled.json["state"] == "canceled"
+    assert canceled.json["phase"] == "canceled"
+    assert canceled.json["timingSummary"]["terminalPhase"] == "canceled"
     assert client.post(f"/api/video-jobs/{job_id}/cancel").status_code == 409
-    assert client.get("/api/video-jobs?state=canceled").json["jobs"][0]["jobId"] == job_id
+    compact = client.get("/api/video-jobs?state=canceled").json["jobs"][0]
+    assert compact["jobId"] == job_id
+    assert compact["phase"] == "canceled"
+    assert "telemetry" not in compact
+    assert "milestones" not in compact
+    assert "timingSummary" not in compact
     assert client.get("/api/video-jobs?state=unknown").status_code == 400
     assert client.delete(f"/api/video-jobs/{job_id}").status_code == 200
 
@@ -1163,10 +1225,26 @@ def test_real_media_pipeline_preserves_audio_and_creates_browser_mp4(
         recipe=Recipe(seed=source.seed),
         audio_mode=AudioMode.PRESERVE,
     )
-    VideoJobManager(repo)._run(job.id)
+    manager = VideoJobManager(repo)
+    manager._run(job.id)
     completed = repo.get_video_job(job.id)
     assert completed.state == VideoJobState.COMPLETED
     assert completed.output_id is not None
+    assert completed.timing_summary is not None
+    assert completed.timing_summary.frames_processed == info.frame_count
+    assert [milestone.phase for milestone in completed.milestones] == [
+        VideoJobPhase.WAITING,
+        VideoJobPhase.PREPARING_SOURCE,
+        VideoJobPhase.APPLYING_EFFECTS,
+        VideoJobPhase.FINALIZING_OUTPUT,
+        VideoJobPhase.VERIFYING_OUTPUT,
+        VideoJobPhase.SAVING_OUTPUT,
+        VideoJobPhase.COMPLETED,
+    ]
+    finalization = manager.telemetry(job.id)
+    assert finalization.encoded_duration_seconds is not None
+    assert finalization.encoded_duration_seconds > 0
+    assert finalization.encode_speed is not None
     with repo.lease_video_output(completed.output_id) as (_, path):
         final = probe_video(path)
     assert final.video_codec == "h264"

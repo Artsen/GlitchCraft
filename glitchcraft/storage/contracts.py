@@ -6,11 +6,16 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from math import isfinite
 from pathlib import PurePosixPath
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from glitchcraft.contracts.effects import Recipe
+from glitchcraft.jobs.telemetry import (
+    VideoJobMilestone,
+    VideoJobPhase,
+    VideoJobTimingSummary,
+)
 
 PositiveDimension = Annotated[int, Field(ge=1, le=1_000_000)]
 OpaqueId = Annotated[str, Field(min_length=16, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")]
@@ -314,6 +319,7 @@ class VideoJobRecord(StorageModel):
     recipe: Recipe
     audio_mode: AudioMode = AudioMode.PRESERVE
     state: VideoJobState = VideoJobState.QUEUED
+    phase: VideoJobPhase = VideoJobPhase.WAITING
     progress: Annotated[int, Field(ge=0, le=100)] = 0
     stage: Annotated[str, Field(min_length=1, max_length=64)] = "queued"
     created_at: datetime
@@ -323,8 +329,31 @@ class VideoJobRecord(StorageModel):
     attempt: Annotated[int, Field(ge=0, le=100)] = 0
     recovered_after_restart: bool = False
     cancellation_requested: bool = False
+    milestones: tuple[VideoJobMilestone, ...] = ()
+    timing_summary: VideoJobTimingSummary | None = None
+    last_frames_processed: Annotated[int, Field(ge=0)] | None = None
+    last_total_frames: Annotated[int, Field(ge=1)] | None = None
     error_code: Annotated[str, Field(min_length=1, max_length=64)] | None = None
     error_message: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def infer_legacy_phase(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "phase" not in value:
+            state = value.get("state", VideoJobState.QUEUED)
+            value = {
+                **value,
+                "phase": {
+                    VideoJobState.QUEUED: VideoJobPhase.WAITING,
+                    VideoJobState.PREPARING: VideoJobPhase.PREPARING_SOURCE,
+                    VideoJobState.PROCESSING: VideoJobPhase.APPLYING_EFFECTS,
+                    VideoJobState.MUXING: VideoJobPhase.FINALIZING_OUTPUT,
+                    VideoJobState.COMPLETED: VideoJobPhase.COMPLETED,
+                    VideoJobState.FAILED: VideoJobPhase.FAILED,
+                    VideoJobState.CANCELED: VideoJobPhase.CANCELED,
+                }[VideoJobState(state)],
+            }
+        return value
 
     @field_validator("created_at", "updated_at", "started_at", "completed_at")
     @classmethod
@@ -333,6 +362,14 @@ class VideoJobRecord(StorageModel):
 
     @model_validator(mode="after")
     def validate_state_fields(self) -> VideoJobRecord:
+        if len(self.milestones) > 32:
+            raise ValueError("video job milestone history is bounded to 32 entries")
+        if (
+            self.last_frames_processed is not None
+            and self.last_total_frames is not None
+            and self.last_frames_processed > self.last_total_frames
+        ):
+            raise ValueError("processed frames cannot exceed total frames")
         if self.state == VideoJobState.COMPLETED and (
             self.output_id is None or self.progress != 100 or self.completed_at is None
         ):

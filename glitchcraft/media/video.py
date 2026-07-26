@@ -11,10 +11,11 @@ from numpy.typing import NDArray
 from glitchcraft.contracts.effects import Recipe
 from glitchcraft.effects.engine import apply_effect_stack
 from glitchcraft.errors import MediaReadError, MediaWriteError, ProcessingCanceled
+from glitchcraft.jobs.telemetry import FrameProgressSnapshot
 from glitchcraft.media.color import bgr_to_rgb, rgb_to_bgr
 from glitchcraft.media.image_io import save_image_rgb
 
-ProgressHook = Callable[[int, int], None]
+ProgressHook = Callable[[FrameProgressSnapshot], None]
 CancellationCheck = Callable[[], bool]
 
 
@@ -98,7 +99,15 @@ def process_video(
             writer.write(rgb_to_bgr(processed))
             frame_index += 1
             if progress_hook is not None:
-                progress_hook(frame_index, total)
+                progress_hook(
+                    FrameProgressSnapshot(
+                        frames_processed=frame_index,
+                        total_frames=total or None,
+                        current_frame_index=frame_index - 1,
+                        source_frame_rate=fps,
+                        processed_duration_seconds=frame_index / fps,
+                    )
+                )
         if frame_index == 0:
             raise MediaReadError("The video contained no readable frames.")
     finally:

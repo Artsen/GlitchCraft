@@ -10,6 +10,7 @@
     "persistent-video-library",
     "bounded-video-jobs",
     "video-job-cancellation",
+    "video-render-telemetry",
     "timestamp-video-preview",
     "audio-preserving-video-export",
     "http-range-video-streaming"
@@ -28,5 +29,5 @@
   "id": "glitchcraft",
   "name": "GlitchCraft",
   "schemaVersion": 1,
-  "version": "0.2.0"
+  "version": "0.2.1"
 }

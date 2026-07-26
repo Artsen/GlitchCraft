@@ -127,12 +127,12 @@ def test_preview_and_full_video_share_frame_zero(tmp_path: Path, monkeypatch) ->
         lambda *_args, **_kwargs: writer,
     )
     monkeypatch.setattr("glitchcraft.media.video.cv2.VideoWriter_fourcc", lambda *_args: 1)
-    progress: list[tuple[int, int]] = []
+    progress: list[tuple[int, int | None]] = []
     process_video(
         tmp_path / "source.mp4",
         tmp_path / "out.mp4",
         recipe,
-        lambda done, total: progress.append((done, total)),
+        lambda snapshot: progress.append((snapshot.frames_processed, snapshot.total_frames)),
     )
     assert np.array_equal(writer.frames[0], bgr)
     assert progress == [(1, 1)]

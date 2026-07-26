@@ -22,6 +22,12 @@ readiness, and testable boundaries needed by that future workspace. GlitchCraft
 owns creative treatment; Web Video Optimizer remains the detailed
 delivery-optimization and packaging tool.
 
+The transitional interface explains long video work with concise, progressively
+disclosed telemetry. It truthfully describes applying the enabled stack to each
+frame rather than pretending effects run as separate passes. Advanced temporal
+feedback, optical flow, frame reordering, codec datamosh, signal modeling, and
+new effect algorithms remain intentionally deferred.
+
 A future orchestration dashboard may discover and check GlitchCraft, ColorCraft,
 and Web Video Optimizer through related contracts. It is not implemented here
 and cannot launch or remotely control this service. The family-aligned React

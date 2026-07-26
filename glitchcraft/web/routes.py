@@ -32,6 +32,7 @@ from glitchcraft.effects.registry import EFFECT_REGISTRY
 from glitchcraft.errors import ExternalToolError, GlitchCraftError, QueueCapacityError
 from glitchcraft.jobs.contracts import VideoJobRequest, VideoPreviewRequest
 from glitchcraft.jobs.manager import VideoJobManager
+from glitchcraft.jobs.telemetry import FrameProgressSnapshot, VideoJobPhase
 from glitchcraft.media.ffmpeg import reencode_for_browser
 from glitchcraft.media.image_io import (
     SUPPORTED_IMAGE_FORMATS,
@@ -286,12 +287,14 @@ def _video_output_json(output: VideoOutputRecord) -> dict[str, Any]:
     }
 
 
-def _video_job_json(job: VideoJobRecord) -> dict[str, Any]:
+def _video_job_json(job: VideoJobRecord, *, full_telemetry: bool = True) -> dict[str, Any]:
+    telemetry = _video_manager().telemetry(job.id)
     value: dict[str, Any] = {
         "jobId": job.id,
         "sourceId": job.source_id,
         "state": job.state,
-        "progress": job.progress,
+        "progress": telemetry.progress,
+        "phase": telemetry.phase,
         "stage": job.stage,
         "attempt": job.attempt,
         "audioMode": job.audio_mode,
@@ -300,7 +303,7 @@ def _video_job_json(job: VideoJobRecord) -> dict[str, Any]:
         "recoveredAfterRestart": job.recovered_after_restart,
         "cancellationRequested": job.cancellation_requested,
         "createdAt": job.created_at.isoformat().replace("+00:00", "Z"),
-        "updatedAt": job.updated_at.isoformat().replace("+00:00", "Z"),
+        "updatedAt": telemetry.updated_at.isoformat().replace("+00:00", "Z"),
         "startedAt": (
             job.started_at.isoformat().replace("+00:00", "Z") if job.started_at else None
         ),
@@ -309,7 +312,20 @@ def _video_job_json(job: VideoJobRecord) -> dict[str, Any]:
         ),
         "statusUrl": url_for("glitchcraft.get_video_job", job_id=job.id),
         "cancelUrl": url_for("glitchcraft.cancel_video_job", job_id=job.id),
+        "queuePosition": telemetry.queue_position,
+        "framesProcessed": telemetry.frames_processed,
+        "totalFrames": telemetry.total_frames,
     }
+    if full_telemetry:
+        value["telemetry"] = telemetry.model_dump(mode="json", by_alias=True)
+        value["milestones"] = [
+            milestone.model_dump(mode="json", by_alias=True) for milestone in job.milestones
+        ]
+        value["timingSummary"] = (
+            job.timing_summary.model_dump(mode="json", by_alias=True)
+            if job.timing_summary
+            else None
+        )
     if job.output_id:
         value["outputId"] = job.output_id
         try:
@@ -332,8 +348,9 @@ def _video_worker(
 ) -> None:
     try:
 
-        def update_progress(done: int, total: int) -> None:
-            percent = min(99, int((done / max(total, done)) * 100))
+        def update_progress(snapshot: FrameProgressSnapshot) -> None:
+            total = snapshot.total_frames or snapshot.frames_processed
+            percent = min(99, int((snapshot.frames_processed / total) * 100))
             store.update(task_id, progress=percent)
 
         process_video(input_path, output_path, recipe, update_progress)
@@ -401,6 +418,11 @@ def metadata() -> Response | tuple[Response, int]:
         videoJobs={
             **_video_manager().status(),
             "states": [state.value for state in VideoJobState],
+            "telemetryContractVersion": VIDEO_JOB_SCHEMA_VERSION,
+            "telemetryPhases": [phase.value for phase in VideoJobPhase],
+            "pollingModel": "client-polling",
+            "runtimeUpdateFrequencyHz": 4,
+            "finalizationTelemetry": "ffmpeg-program-progress",
         },
         standardVideoOutput={
             "container": "mp4",
@@ -515,10 +537,16 @@ def readiness() -> tuple[Response, int]:
 @bp.get("/api/capabilities")
 def capabilities() -> Response:
     repository = _repository()
+    manager_status = _video_manager().status()
     return jsonify(
         schemaVersion=1,
         service=APP_ID,
-        capabilities=capability_details(storage_available=repository.available),
+        capabilities=capability_details(
+            storage_available=repository.available,
+            video_manager_running=(
+                manager_status["workers"] > 0 or bool(current_app.config.get("TESTING"))
+            ),
+        ),
         ffmpeg={"available": ffmpeg_available()},
         ffprobe={"available": ffprobe_available(), "required": False},
         imageFormats=image_formats(),
@@ -987,6 +1015,7 @@ def create_video_job(source_id: str) -> tuple[Response, int]:
             _repository().update_video_job(
                 job.id,
                 state=VideoJobState.FAILED,
+                phase=VideoJobPhase.FAILED,
                 stage="failed",
                 error_code="queue_full",
                 error_message="The video processing queue is full.",
@@ -1020,7 +1049,7 @@ def list_video_jobs() -> Response | tuple[Response, int]:
         jobs = _repository().list_video_jobs()
         if state is not None:
             jobs = [job for job in jobs if job.state == state]
-        return jsonify(jobs=[_video_job_json(job) for job in jobs])
+        return jsonify(jobs=[_video_job_json(job, full_telemetry=False) for job in jobs])
     except ValueError as exc:
         return _validation_error(exc)
     except StorageUnavailableError as exc:

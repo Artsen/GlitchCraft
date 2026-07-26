@@ -20,3 +20,29 @@ sets `recoveredAfterRestart`, removes partial temporary artifacts through the
 temporary-job lifecycle, and requeues below the attempt limit. Missing source
 media and exhausted attempts produce controlled failures. A completed output
 and job are committed in one manifest mutation.
+
+## Render telemetry contract v2
+
+Application 0.2.1 keeps the persistent states above and adds more precise phase
+codes: `waiting`, `preparing_source`, `applying_effects`,
+`finalizing_output`, `verifying_output`, `saving_output`, `completed`,
+`failed`, and `canceled`.
+
+The individual job endpoint includes a stable `telemetry` object. It reports
+queue position, jobs ahead, active/concurrent workers, enabled effect types,
+frame counters, recent and average processing speed, elapsed time, estimated
+remaining time, normalized FFmpeg progress, output bytes, attempt, and recovery
+status. Unknown values are `null`; frame totals, FPS, ETA, and FFmpeg fields are
+never fabricated. ETA is approximate and unavailable until enough timing data
+exists.
+
+High-frequency values live in a lock-protected runtime store. Elapsed
+calculations use a monotonic clock, public timestamps use UTC, recent-speed
+samples are bounded, and publication is throttled to at most about four updates
+per second. Queue positions are runtime-only and do not rewrite queued records.
+
+The manifest remains schema v2. Jobs created before 0.2.1 load with safe
+defaults. Only bounded phase milestones, coarse frame progress, and a terminal
+timing summary are durable. FFmpeg finalization uses program-progress output and
+separately drains bounded diagnostics. Unknown keys and malformed optional
+values are ignored; neither diagnostics nor reader-thread details enter the API.

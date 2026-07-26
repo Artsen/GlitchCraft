@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from glitchcraft.jobs.telemetry import FrameProgressSnapshot
 from glitchcraft.tasks import TaskStore
 
 
@@ -186,7 +187,15 @@ def test_worker_success_reports_completed(client, app, monkeypatch) -> None:
 
     def process(_input, output, _recipe, hook):
         output.write_bytes(b"processed")
-        hook(1, 1)
+        hook(
+            FrameProgressSnapshot(
+                frames_processed=1,
+                total_frames=1,
+                current_frame_index=0,
+                source_frame_rate=30,
+                processed_duration_seconds=1 / 30,
+            )
+        )
 
     monkeypatch.setattr("glitchcraft.web.routes.process_video", process)
     monkeypatch.setattr("glitchcraft.web.routes.reencode_for_browser", lambda _path: None)

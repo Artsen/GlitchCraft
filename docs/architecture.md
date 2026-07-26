@@ -31,3 +31,16 @@ worker manager; import itself does not start work, and test configurations can
 disable autostart. Processing and muxing poll persisted cancellation state.
 The current Flask process serves the interface and API together on port 5000. A
 future 5175/4200 frontend/API split is a plan, not current behavior.
+
+Runtime render telemetry belongs to the worker manager, not the repository. A
+bounded store holds caller-independent snapshots under a short lock, retains
+only recent speed samples, derives elapsed time from an injectable monotonic
+clock, and publishes UTC timestamps. Frame callbacks may be frequent, but the
+runtime view is limited to about four updates per second and manifest progress
+remains coarse.
+
+Durable job milestones record only meaningful phase transitions. Terminal
+timing summaries survive restart; rolling speed and ETA restart as unknown.
+FFmpeg stdout carries structured program progress while a separate reader drains
+bounded stderr. The polling UI owns one timer and one request, rejects obsolete
+job revisions, and stops on terminal or reset states.

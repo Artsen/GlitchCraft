@@ -22,6 +22,7 @@ python -m pytest tests/test_media.py
 python -m pytest tests/test_image_assets.py tests/test_image_workflow.py
 python -m pytest tests/test_storage_manifest.py tests/test_service_contract.py
 python -m pytest tests/test_video_workflow.py
+python -m pytest tests/test_telemetry.py
 ```
 
 Tests use synthetic NumPy frames and temporary directories. The narrowly marked
@@ -55,3 +56,23 @@ and legacy media locations with test-owned temporary directories.
 The video suite also covers FFprobe translation, finalizer cancellation,
 persistent job transitions/recovery, queue bounds, timestamp previews, and full,
 closed, open-ended, suffix, HEAD, and unsatisfiable byte-range responses.
+
+Telemetry tests use an injectable fake monotonic/UTC clock—never real sleeps—to
+cover rolling and average FPS, ETA gating, unknown totals, stalled/stale work,
+progress clamping, queue repositioning, restart reconstruction, terminal
+summaries, and invalid/nonfinite inputs. A 1,000-callback test confirms runtime
+publication remains near four Hz and the rolling sample deque stays bounded.
+FFmpeg fixtures cover progress blocks, CRLF/LF, malformed fields, time
+fallbacks, interleaved progress/diagnostics, bounded stderr, cancellation,
+failure, and reader shutdown.
+
+A local 10,000-callback microbenchmark on the development machine measured
+approximately 0.66 microseconds of telemetry-store overhead per frame callback.
+This is diagnostic rather than a cross-platform performance guarantee; the
+bounded/throttled behavior is the enforced contract.
+
+The Playwright video fixture walks through queued, processing, stale,
+finalizing, verifying, saving, completed, cancel-pending, and canceled states.
+It checks concise formatting, keyboard-accessible details, ordered effects,
+previous-result retention, responsive containment, and Axe results without
+requiring a long render.

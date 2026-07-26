@@ -242,7 +242,7 @@
     </section>
 
     <section id="video-result" class="result-panel" hidden>
-      <h2>Processed video</h2>
+      <h2 id="video-result-heading">Processed video</h2>
       <video id="processed-video" width="640" height="360" controls>
         Your browser does not support the video element.
       </video>
@@ -252,11 +252,49 @@
       </div>
     </section>
 
-    <section id="progress-indicator" class="progress-panel" aria-live="polite" hidden>
+    <section id="progress-indicator" class="progress-panel" aria-labelledby="video-progress-heading" hidden>
       <h2>Processing video</h2>
-      <progress id="progress-bar" value="0" max="100"></progress>
-      <p id="video-progress-stage">The persistent job can recover after an application restart.</p>
+      <p id="video-progress-heading" class="progress-primary">
+        Waiting for render telemetry
+      </p>
+      <p id="video-progress-metrics" class="progress-metrics"></p>
+      <label class="visually-hidden" for="progress-bar">Rendering progress</label>
+      <progress
+        id="progress-bar"
+        value="0"
+        max="100"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+        aria-valuetext="Waiting to begin"
+      ></progress>
+      <p id="video-progress-stage" class="progress-context">
+        The persistent job can recover after an application restart.
+      </p>
       <button id="cancel-processing" type="button" class="action action-quiet" disabled>Cancel processing</button>
+      <details id="processing-details" class="processing-details">
+        <summary>Processing details</summary>
+        <div class="telemetry-details-grid">
+          <section aria-labelledby="telemetry-source-heading">
+            <h3 id="telemetry-source-heading">Source</h3>
+            <dl id="telemetry-source"></dl>
+          </section>
+          <section aria-labelledby="telemetry-recipe-heading">
+            <h3 id="telemetry-recipe-heading">Recipe</h3>
+            <dl id="telemetry-recipe"></dl>
+            <ol id="telemetry-effects"></ol>
+          </section>
+          <section aria-labelledby="telemetry-work-heading">
+            <h3 id="telemetry-work-heading">Current work</h3>
+            <dl id="telemetry-work"></dl>
+          </section>
+          <section aria-labelledby="telemetry-job-heading">
+            <h3 id="telemetry-job-heading">Job and output</h3>
+            <dl id="telemetry-job"></dl>
+          </section>
+        </div>
+      </details>
+      <p id="video-progress-announcement" class="visually-hidden" aria-live="polite"></p>
     </section>
   </main>
 </body>
