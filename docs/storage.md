@@ -1,0 +1,58 @@
+# Persistent image storage
+
+GlitchCraft 0.1.0 uses a configurable managed data root for image sources and
+explicit image outputs:
+
+```text
+data/
+  manifest.json
+  manifest.json.bak
+  sources/images/
+  outputs/images/
+  temporary/
+  recovery/
+```
+
+`DATA_ROOT`, `MANIFEST_PATH`, and `TEMPORARY_FOLDER` are configurable through the
+Flask factory. Launchers may use `GLITCHCRAFT_DATA_ROOT`,
+`GLITCHCRAFT_MANIFEST_PATH`, and `GLITCHCRAFT_TEMPORARY_FOLDER`. Managed paths in
+the manifest are normalized relative POSIX paths; absolute paths,
+traversal, unknown fields, unsupported kinds, inconsistent record IDs, invalid
+dimensions or MIME types, and invalid Recipe v1 snapshots are rejected.
+
+The schema-version-1 manifest contains immutable source metadata and output
+metadata. Output records include the exact ordered recipe and seed used for
+export. Record order has no meaning. Unknown manifest fields are rejected until
+an explicit compatibility policy is introduced for a later schema version.
+
+## Lifecycle
+
+Uploads stage in `temporary/`, decode and validate, then move atomically to a
+server-ID-derived source filename before the record is persisted. Explicit
+exports follow the same staging/install/persist sequence. A failed manifest
+mutation removes the newly installed file. Preview requests return PNG bytes and
+never create an output record or permanent file.
+
+Sources and outputs are not deleted automatically by age. Output deletion is
+explicit. Source deletion returns a conflict while outputs reference it unless
+`cascade=true` applies one logical manifest mutation for the source and dependent
+outputs. Leased assets cannot be deleted.
+
+Manifest writes are serialized with a process-level reentrant lock. The full
+next manifest is validated, written beside the primary, flushed and fsynced,
+backed up, and atomically replaced. In-memory state changes only after the
+replacement succeeds. One application writer process is supported; distributed
+or multi-process locking is not.
+
+`POST /api/storage/cleanup` defaults to dry-run. Temporary cleanup is age-based.
+Orphan cleanup requires explicit opt-in and a configured minimum age. Referenced
+or leased assets are never treated as cleanup candidates.
+
+For `/api/storage`, `schemaVersion`, `manifestState`, source/output counts and
+byte counts, `temporaryBytes`, `orphanFileCount`, `cleanupAvailable`, and
+`writable` are stable schema-version-1 fields. `freeBytes`,
+`missingRecordCount`, and the nested reconciliation detail are operational
+diagnostics whose values and granularity may vary by platform.
+
+Legacy video uploads, jobs, previews, and outputs remain temporary. They are not
+manifest records and still use the legacy cleanup lifecycle.

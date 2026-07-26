@@ -5,6 +5,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from glitchcraft.application import create_app
+
 
 def image_file(
     *,
@@ -135,7 +137,7 @@ def test_preview_is_deterministic_png_and_creates_no_output(client, app) -> None
     assert first.mimetype == "image/png"
     assert "no-store" in first.headers["Cache-Control"]
     assert first.data == second.data
-    assert not list(Path(app.config["OUTPUT_FOLDER"]).glob("image-output-*.png"))
+    assert not list((Path(app.config["DATA_ROOT"]) / "outputs" / "images").glob("*.png"))
 
 
 def test_stochastic_preview_changes_by_seed_but_deterministic_does_not(client) -> None:
@@ -190,7 +192,8 @@ def test_export_creates_one_opaque_output_identical_to_preview(client, app) -> N
     assert exported.json["fileName"] == "example-glitchcraft.png"
     assert "outputId" in exported.json
     assert str(Path(app.config["OUTPUT_FOLDER"])) not in exported.text
-    assert len(list(Path(app.config["OUTPUT_FOLDER"]).glob("image-output-*.png"))) == 1
+    managed_outputs = Path(app.config["DATA_ROOT"]) / "outputs" / "images"
+    assert len(list(managed_outputs.glob("*.png"))) == 1
 
     inline = client.get(exported.json["previewUrl"])
     download = client.get(exported.json["downloadUrl"])
@@ -235,3 +238,123 @@ def test_unexpected_image_failures_are_controlled(client, monkeypatch) -> None:
     exported = client.post(f"/api/image-sources/{source_id}/export", json=recipe())
     assert exported.status_code == 500
     assert "private path" not in exported.text
+
+
+def test_sources_outputs_and_recipe_survive_application_restart(app) -> None:
+    first_client = app.test_client()
+    uploaded = upload_source(first_client)
+    source_id = uploaded.json["sourceId"]
+    preview = first_client.post(f"/api/image-sources/{source_id}/preview", json=recipe())
+    exported = first_client.post(f"/api/image-sources/{source_id}/export", json=recipe())
+    output_id = exported.json["outputId"]
+
+    restarted = create_app(
+        {
+            "TESTING": True,
+            "UPLOAD_FOLDER": app.config["UPLOAD_FOLDER"],
+            "OUTPUT_FOLDER": app.config["OUTPUT_FOLDER"],
+            "PREVIEW_FOLDER": app.config["PREVIEW_FOLDER"],
+            "DATA_ROOT": app.config["DATA_ROOT"],
+            "MANIFEST_PATH": app.config["MANIFEST_PATH"],
+            "TEMPORARY_FOLDER": app.config["TEMPORARY_FOLDER"],
+        }
+    )
+    client = restarted.test_client()
+    assert client.get(f"/api/image-sources/{source_id}/original").status_code == 200
+    restored_preview = client.post(f"/api/image-sources/{source_id}/preview", json=recipe())
+    assert restored_preview.data == preview.data
+    assert client.post(f"/api/image-sources/{source_id}/export", json=recipe()).status_code == 201
+    assert client.get(f"/api/image-outputs/{output_id}").status_code == 200
+    assert client.get(f"/api/image-outputs/{output_id}/download").status_code == 200
+    metadata = client.get(f"/api/image-outputs/{output_id}/metadata").json
+    assert metadata["recipe"] == recipe()["recipe"]
+    assert metadata["seed"] == 123
+
+
+def test_library_metadata_sorting_deletion_and_cascade(client) -> None:
+    first = upload_source(client, filename="first.png").json
+    second = upload_source(client, filename="second.png").json
+    exported = client.post(f"/api/image-sources/{first['sourceId']}/export", json=recipe()).json
+
+    sources = client.get("/api/image-sources").json["sources"]
+    assert [item["sourceId"] for item in sources] == [
+        second["sourceId"],
+        first["sourceId"],
+    ]
+    assert sources[1]["outputCount"] == 1
+    assert client.get(f"/api/image-sources/{first['sourceId']}").status_code == 200
+    outputs = client.get("/api/image-outputs").json["outputs"]
+    assert outputs[0]["outputId"] == exported["outputId"]
+    assert "storedName" not in str(outputs)
+
+    conflict = client.delete(f"/api/image-sources/{first['sourceId']}")
+    assert conflict.status_code == 409
+    malformed = client.delete(f"/api/image-sources/{first['sourceId']}?cascade=sometimes")
+    assert malformed.status_code == 400
+    deleted = client.delete(f"/api/image-sources/{first['sourceId']}?cascade=true")
+    assert deleted.json["deletedOutputs"] == 1
+    assert client.get(f"/api/image-outputs/{exported['outputId']}").status_code == 404
+    assert client.delete(f"/api/image-sources/{second['sourceId']}").status_code == 200
+
+
+def test_output_remains_available_when_missing_source_is_reconciled(app) -> None:
+    client = app.test_client()
+    source_id = upload_source(client).json["sourceId"]
+    output_id = client.post(f"/api/image-sources/{source_id}/export", json=recipe()).json[
+        "outputId"
+    ]
+    manifest = Path(app.config["MANIFEST_PATH"])
+    payload = __import__("json").loads(manifest.read_text(encoding="utf-8"))
+    stored_name = payload["sources"][source_id]["storedName"]
+    (Path(app.config["DATA_ROOT"]) / Path(*stored_name.split("/"))).unlink()
+
+    restarted = create_app(
+        {
+            "TESTING": True,
+            "DATA_ROOT": app.config["DATA_ROOT"],
+            "MANIFEST_PATH": app.config["MANIFEST_PATH"],
+            "TEMPORARY_FOLDER": app.config["TEMPORARY_FOLDER"],
+            "UPLOAD_FOLDER": app.config["UPLOAD_FOLDER"],
+            "OUTPUT_FOLDER": app.config["OUTPUT_FOLDER"],
+            "PREVIEW_FOLDER": app.config["PREVIEW_FOLDER"],
+        }
+    )
+    restarted_client = restarted.test_client()
+    assert restarted_client.get(f"/api/image-sources/{source_id}").status_code == 404
+    assert restarted_client.get(f"/api/image-outputs/{output_id}").status_code == 200
+    metadata = restarted_client.get(f"/api/image-outputs/{output_id}/metadata").json
+    assert metadata["sourceAvailable"] is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/image-sources?surprise=true",
+        "/api/image-outputs?surprise=true",
+    ],
+)
+def test_library_lists_reject_unknown_query_parameters(client, path: str) -> None:
+    assert client.get(path).status_code == 400
+
+
+def test_output_delete_and_metadata_validation(client) -> None:
+    source_id = upload_source(client).json["sourceId"]
+    output_id = client.post(f"/api/image-sources/{source_id}/export", json=recipe()).json[
+        "outputId"
+    ]
+    assert client.get(f"/api/image-outputs/{output_id}/metadata?unknown=true").status_code == 400
+    assert client.delete(f"/api/image-outputs/{output_id}?unknown=true").status_code == 400
+    deleted = client.delete(f"/api/image-outputs/{output_id}")
+    assert deleted.json == {"status": "deleted", "outputId": output_id}
+    assert client.delete(f"/api/image-outputs/{output_id}").status_code == 404
+
+
+def test_export_rejects_non_object_json(client) -> None:
+    source_id = upload_source(client).json["sourceId"]
+    assert (
+        client.post(
+            f"/api/image-sources/{source_id}/export",
+            json=[],
+        ).status_code
+        == 400
+    )

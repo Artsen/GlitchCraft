@@ -1,40 +1,58 @@
 """Flask application factory."""
 
+import os
 from pathlib import Path
 from typing import Any
 
 from flask import Flask
 
-from glitchcraft.image_assets import ImageOutputStore, ImageSourceStore
+from glitchcraft.storage.repository import ImageAssetRepository
 from glitchcraft.tasks import TaskStore
+from glitchcraft.version import APP_VERSION, MANIFEST_SCHEMA_VERSION
 from glitchcraft.web.routes import bp
 
 
 def create_app(config: dict[str, Any] | None = None) -> Flask:
     project_root = Path(__file__).resolve().parent.parent
+    data_root = Path(os.environ.get("GLITCHCRAFT_DATA_ROOT", project_root / "data"))
     app = Flask(
         __name__,
         template_folder=str(project_root / "templates"),
         static_folder=str(project_root / "static"),
     )
     app.config.from_mapping(
-        UPLOAD_FOLDER=str(project_root / "uploads"),
-        OUTPUT_FOLDER=str(project_root / "outputs"),
-        PREVIEW_FOLDER=str(project_root / "static" / "previews"),
+        APPLICATION_VERSION=APP_VERSION,
+        DATA_ROOT=str(data_root),
+        MANIFEST_PATH=os.environ.get("GLITCHCRAFT_MANIFEST_PATH", str(data_root / "manifest.json")),
+        MANIFEST_SCHEMA_VERSION=MANIFEST_SCHEMA_VERSION,
+        TEMPORARY_FOLDER=os.environ.get(
+            "GLITCHCRAFT_TEMPORARY_FOLDER", str(data_root / "temporary")
+        ),
+        UPLOAD_FOLDER=os.environ.get("GLITCHCRAFT_UPLOAD_FOLDER", str(project_root / "uploads")),
+        OUTPUT_FOLDER=os.environ.get("GLITCHCRAFT_OUTPUT_FOLDER", str(project_root / "outputs")),
+        PREVIEW_FOLDER=os.environ.get(
+            "GLITCHCRAFT_PREVIEW_FOLDER", str(project_root / "static" / "previews")
+        ),
         MAX_CONTENT_LENGTH=1024 * 1024 * 1024,
         MAX_IMAGE_PIXELS=40_000_000,
-        IMAGE_ASSET_MAX_AGE=24 * 60 * 60,
+        TEMPORARY_MAXIMUM_AGE=24 * 60 * 60,
+        ORPHAN_CLEANUP_MINIMUM_AGE_HOURS=24,
     )
     if config:
         app.config.update(config)
-    for key in ("UPLOAD_FOLDER", "OUTPUT_FOLDER", "PREVIEW_FOLDER"):
+    data_root = Path(app.config["DATA_ROOT"])
+    if config and "DATA_ROOT" in config and "MANIFEST_PATH" not in config:
+        app.config["MANIFEST_PATH"] = str(data_root / "manifest.json")
+    if config and "DATA_ROOT" in config and "TEMPORARY_FOLDER" not in config:
+        app.config["TEMPORARY_FOLDER"] = str(data_root / "temporary")
+    for key in ("UPLOAD_FOLDER", "OUTPUT_FOLDER", "PREVIEW_FOLDER", "TEMPORARY_FOLDER"):
         Path(app.config[key]).mkdir(parents=True, exist_ok=True)
     app.extensions["task_store"] = TaskStore()
-    app.extensions["image_source_store"] = ImageSourceStore(
-        maximum_age=float(app.config["IMAGE_ASSET_MAX_AGE"])
-    )
-    app.extensions["image_output_store"] = ImageOutputStore(
-        maximum_age=float(app.config["IMAGE_ASSET_MAX_AGE"])
+    app.extensions["image_repository"] = ImageAssetRepository(
+        data_root=data_root,
+        manifest_path=Path(app.config["MANIFEST_PATH"]),
+        temporary_folder=Path(app.config["TEMPORARY_FOLDER"]),
+        temporary_maximum_age=float(app.config["TEMPORARY_MAXIMUM_AGE"]),
     )
     app.register_blueprint(bp)
     return app
