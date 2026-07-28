@@ -58,3 +58,23 @@ and centralized parameter scaling. This separation keeps routes and the video
 loop free of effect-specific timing rules. Smooth variation derives random
 anchors on demand and is independent of processing order; no mutable global RNG
 or previous-frame buffer exists.
+# Progressive control resolution
+
+The progressive layer is upstream of Recipe v2 validation and temporal compilation:
+strict Basic contract → registry profile → canonical Recipe v2 effect fragment. Reverse
+inference is pure and bounded to 101 candidates. Neither path decodes media or adds render
+overhead. UI ownership and disclosure state are deliberately outside persisted contracts.
+
+# Focused workspace state
+
+The focused editor is a Jinja shell enhanced by dependency-free JavaScript. Existing effect
+cards stay inside the upload form so Recipe v1/v2 serialization does not change. In video
+mode the cards are mounted in the inspector and non-selected cards are both hidden and
+inert; in image mode they return to the existing effect grid and temporal controls are
+hidden. This transitional DOM move preserves per-effect values without duplicate IDs.
+
+Selection, mobile view, and disclosure state are client-only. Effect enablement is distinct
+from selection and feeds the existing Recipe v2 `enabled` field. Metadata loads once on
+startup, resolver requests are isolated per effect, and selection causes no API traffic.
+Preview and schedule controllers retain their existing revision guards. A failed preview
+keeps the previous object URL until a successful replacement is available.

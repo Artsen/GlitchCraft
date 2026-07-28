@@ -129,3 +129,9 @@ Temporal modulation evaluates independent decoded frames. It does not use
 previous-frame feedback, frame echo, motion trails, optical flow, or stateful
 blending. Codec datamoshing changes compressed-frame or motion-vector structures
 and remains a separate future processing domain.
+# Progressive temporal authoring
+
+The Basic control resolver selects existing continuous or sporadic timing, envelope, and
+variation contracts without changing compilation. Exact schedules remain authoritative and
+unchanged for identical canonical Recipe v2 fields and seeds. Basic burst bounds are exact
+frames; the existing isolated RNG namespace selects deterministic event durations.

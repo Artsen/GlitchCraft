@@ -38,6 +38,7 @@ Playwright workflow:
 npm ci
 npx playwright install chromium
 npm run test:browser
+npm run review:ui-screens
 ```
 
 The browser suite starts the Flask application and generates its image fixture
@@ -77,6 +78,19 @@ It checks concise formatting, keyboard-accessible details, ordered effects,
 previous-result retention, responsive containment, and Axe results without
 requiring a long render.
 
+Focused-workspace browser coverage also checks metadata loading/failure/retry, preview
+retention during metadata failure, one isolated resolver failure, slow and stale resolver
+responses, disabled-effect selection, custom state across effect switches and reset,
+selection/request-count invariants, duplicate IDs, inert hidden panels, range geometry,
+six required viewport sizes, horizontal containment, performance marks, and Axe with no
+serious or critical findings.
+
+`npm run review:ui-screens` generates 14 deterministic Chromium captures in
+`.tmp/ui-review/`: six desktop states at 1440 x 900, one medium state at 1024 x 768, three
+tablet views at 768 x 1024, and four mobile views at 390 x 844. The fixtures have stable
+metadata, source identity, seed, schedule, preview artwork, telemetry, and output state.
+The `.tmp` directory is ignored and screenshots must be inspected manually during UI review.
+
 Recipe v1 golden regressions hash representative frames at indexes 0, 1, and 17
 to prove the legacy RNG namespace and pixels remain exact. Temporal tests cover
 strict Recipe v2 parsing, rational conversion, every timing mode, event sorting
@@ -101,3 +115,15 @@ one-hour 60 fps synthetic schedule containing 5,810 events compiled in 60.33 ms.
 These are diagnostic measurements, not platform guarantees; bounded event
 counts, one compile per job, binary-search lookup, and inactive-operation
 skipping are the enforced properties.
+# Progressive-control validation
+
+Resolver matrices cover all eight effects at Basic Intensity 0, 25, 50, 75, and 100.
+Round-trip inference, custom fields, duration bounds, strict APIs, metadata, accessibility,
+responsive layout, seed regeneration, schedule refresh, and existing Recipe v1/v2
+regressions are covered. Benchmarks resolve and infer all eight profiles 10,000 times.
+
+On the PR development machine, 80,000 individual resolutions completed in 4.454 seconds
+(55.676 µs per effect; 0.445 ms per batch of eight). After bounded candidate-cache warmup,
+80,000 inferences completed in 20.133 seconds (251.658 µs per effect; 2.013 ms per batch of
+eight). Resolution performs no media decoding, FFmpeg work, or schedule compilation, and
+resolved recipes add no render-time overhead.

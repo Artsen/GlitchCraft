@@ -17,7 +17,11 @@
     "coherent-effect-variation",
     "timestamp-video-preview",
     "audio-preserving-video-export",
-    "http-range-video-streaming"
+    "http-range-video-streaming",
+    "progressive-effect-controls",
+    "basic-effect-intensity",
+    "effect-burst-range",
+    "effect-pattern-regeneration"
   ],
   "defaults": {
     "apiAddress": "http://127.0.0.1:5000",
@@ -34,5 +38,5 @@
   "id": "glitchcraft",
   "name": "GlitchCraft",
   "schemaVersion": 1,
-  "version": "0.3.0"
+  "version": "0.3.1"
 }

@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "test": "playwright test",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "review:ui-screens": "playwright test --config=playwright.review.config.js"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.12.1",

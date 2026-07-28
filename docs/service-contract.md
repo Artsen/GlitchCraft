@@ -40,7 +40,7 @@ state. Readiness reports queue capacity, worker concurrency, manifest migration
 or reconciliation state, and both required video tools. Saved recipe management,
 WVO handoff, authentication, and a visible library interface are deferred.
 
-Application version 0.3.0 advertises video-job contract v2 and the
+Application version 0.3.1 advertises video-job contract v2 and the
 `video-render-telemetry` capability. `/metadata` publishes supported phase
 codes, the client-polling model, a four-Hz runtime update target, FFmpeg
 program-progress support, and redacted queue totals. The capability is available
@@ -61,3 +61,13 @@ Temporal capability slugs are `temporal-effect-modulation`,
 events timing; all five envelope curves; and per-frame, per-event, and smooth
 variation. It does not claim feedback, optical flow, datamoshing, keyframes, or
 timeline editing.
+# Progressive-control endpoints
+
+- `POST /api/effects/resolve-basic` resolves strict Basic contract v1 without media or writes.
+- `POST /api/effects/infer-basic` reports exact, approximate, or custom ownership.
+- `GET /api/effects` includes registry-owned Basic profile version 1 metadata.
+- `/metadata` reports the versions, endpoints, supported effects, range 0–100, and Advanced
+  customization availability.
+
+Stable capability slugs are `progressive-effect-controls`, `basic-effect-intensity`,
+`effect-burst-range`, and `effect-pattern-regeneration`.

@@ -153,7 +153,10 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
   let scheduleRecipe = null;
   let polls = 0;
   let submissions = 0;
+  let uploads = 0;
+  const scheduleSeeds = [];
   await page.route("**/api/video-sources", async (route) => {
+    uploads += 1;
     await route.fulfill({
       status: 201,
       contentType: "application/json",
@@ -163,6 +166,8 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
         width: 640,
         height: 360,
         durationSeconds: 4,
+        frameRate: 29.97002997,
+        frameCount: 120,
         videoCodec: "h264",
         hasAudio: true,
         audioCodec: "aac",
@@ -186,6 +191,8 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
   });
   await page.route("**/api/video-sources/*/effect-schedule", async (route) => {
     scheduleRecipe = route.request().postDataJSON().recipe;
+    scheduleSeeds.push(scheduleRecipe.seed);
+    const regenerated = scheduleRecipe.seed !== 17;
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -220,10 +227,10 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
             events: [
               {
                 eventIndex: 0,
-                startFrame: 30,
-                endFrame: 42,
-                startSeconds: 1,
-                endSeconds: 1.4,
+                startFrame: regenerated ? 60 : 30,
+                endFrame: regenerated ? 72 : 42,
+                startSeconds: regenerated ? 2 : 1,
+                endSeconds: regenerated ? 2.4 : 1.4,
                 durationFrames: 12,
               },
             ],
@@ -236,7 +243,7 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
     submissions += 1;
     const payload = route.request().postDataJSON();
     expect(payload.audioMode).toBe("preserve");
-    expect(payload.recipe.seed).toBe(17);
+    expect(payload.recipe.seed).toBe(scheduleSeeds.at(-1));
     expect(payload.recipe.schemaVersion).toBe(2);
     expect(payload.recipe.effects[2].timing.mode).toBe("sporadic");
     await route.fulfill({
@@ -392,6 +399,7 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
     }),
   );
 
+  await expect(page.locator(".temporal-control:visible")).toHaveCount(0);
   await page.getByLabel("Video").check();
   await page.setInputFiles("#input_file", {
     name: "signal.mp4",
@@ -406,17 +414,48 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
   await expect(page.locator("#preview-active-state")).toContainText("1 scheduled effect active");
   await expect(page.locator("#schedule-status")).toContainText("Noise: continuous");
   await expect(page.locator("#video-source-metadata")).toContainText("640 × 360");
+  expect(uploads).toBe(1);
 
   await page.locator("#video-preview-time").fill("1.5");
   await expect.poll(() => previewTimestamp).toBe(1.5);
-  await page.locator("#glitch").check();
+  await page.getByRole("button", {name: "Edit Horizontal glitch"}).click();
+  await page.getByRole("checkbox", {name: "Enable Horizontal glitch"}).check();
   const glitchTiming = page.locator(
     '.temporal-control[data-effect-id="legacy-horizontal-glitch"]',
   );
   await expect(glitchTiming).toBeVisible();
+  await expect(
+    glitchTiming.locator('[data-basic-role="intensity-number"]'),
+  ).toHaveValue("40");
+  await expect(glitchTiming.locator("[data-basic-summary]")).toContainText(
+    "Occasional horizontal glitch displacement",
+  );
+  await glitchTiming.locator('[data-basic-role="intensity"]').fill("50");
+  await expect(glitchTiming.locator('[data-basic-role="intensity-number"]')).toHaveValue(
+    "50",
+  );
+  await expect(glitchTiming.locator('[data-temporal-role="intensity"]')).toHaveValue("0.6");
+  await glitchTiming.locator('[data-basic-role="minimum-duration"]').fill("7");
+  await glitchTiming.locator('[data-basic-role="maximum-duration"]').fill("16");
+  await expect(
+    glitchTiming.locator('[data-temporal-role="minimum-duration"]'),
+  ).toHaveValue("7");
+  await expect(
+    glitchTiming.locator('[data-temporal-role="maximum-duration"]'),
+  ).toHaveValue("16");
+  await expect(glitchTiming.locator("[data-duration-context]")).toContainText(
+    "seconds at 29.97 fps",
+  );
+  await glitchTiming.locator('[data-basic-role="minimum-duration"]').fill("20");
+  await glitchTiming.locator('[data-basic-role="maximum-duration"]').fill("10");
+  await expect(glitchTiming.locator("[data-basic-validation]")).toContainText(
+    "cannot exceed",
+  );
+  await glitchTiming.locator('[data-basic-role="minimum-duration"]').fill("7");
+  await glitchTiming.locator('[data-basic-role="maximum-duration"]').fill("16");
   await glitchTiming.locator("summary").click();
   await expect(glitchTiming.locator('[data-temporal-role="mode"]')).toHaveValue("sporadic");
-  await expect(glitchTiming.locator('[data-temporal-role="minimum-duration"]')).toHaveValue("6");
+  await expect(glitchTiming.locator('[data-temporal-role="minimum-duration"]')).toHaveValue("7");
   await expect(glitchTiming.locator('[data-temporal-role="release"]')).toHaveValue("5");
   await expect(glitchTiming.locator('[data-variation-channel="layout"]')).toHaveValue(
     "perEvent",
@@ -424,9 +463,32 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
   await expect(glitchTiming.locator('[data-variation-channel="offset"]')).toHaveValue(
     "smooth",
   );
+  await glitchTiming.locator('[data-temporal-role="frequency"]').fill("7.5");
+  await expect(glitchTiming).toHaveAttribute("data-configuration-ownership", "custom");
+  await expect(glitchTiming.locator("[data-basic-status]")).toContainText("customized");
+  await glitchTiming.locator("summary").click();
+  await glitchTiming.locator("summary").click();
+  await expect(glitchTiming.locator('[data-temporal-role="frequency"]')).toHaveValue("7.5");
+  await glitchTiming.getByRole("button", {name: "Reset to Basic controls"}).click();
+  await expect(glitchTiming).toHaveAttribute("data-configuration-ownership", "basic");
+  await expect(glitchTiming.locator('[data-temporal-role="frequency"]')).toHaveValue("12.5");
+  const seedBeforeRegeneration = await page.evaluate(
+    () => window.__glitchcraftState.seed,
+  );
+  await page.getByRole("button", {name: "Regenerate all effect patterns"}).click();
+  await expect
+    .poll(() => page.evaluate(() => window.__glitchcraftState.seed))
+    .not.toBe(seedBeforeRegeneration);
+  await expect(page.locator("#pattern-status")).toContainText("patterns regenerated");
+  await expect.poll(() => scheduleSeeds.at(-1)).not.toBe(17);
+  expect(uploads).toBe(1);
+  await page.getByRole("button", {name: "Jump to next scheduled glitch"}).click();
+  await expect(page.locator("#video-preview-time")).toHaveValue("2");
   await page.setViewportSize({width: 390, height: 844});
-  await glitchTiming.scrollIntoViewIfNeeded();
-  await expect(glitchTiming).toBeInViewport();
+  await page.getByRole("button", {name: "Inspector"}).click();
+  const glitchBasicControls = glitchTiming.locator(".basic-effect-controls");
+  await glitchBasicControls.scrollIntoViewIfNeeded();
+  await expect(glitchBasicControls).toBeInViewport();
   const accessibility = await new AxeBuilder({page})
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();
@@ -435,7 +497,9 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
       ["serious", "critical"].includes(violation.impact),
     ),
   ).toEqual([]);
-  await page.locator("#scan_lines").check();
+  await page.getByRole("button", {name: "Effects"}).click();
+  await page.getByRole("checkbox", {name: "Enable Horizontal scan lines"}).check();
+  await page.getByRole("button", {name: "Render"}).click();
   await page.getByRole("button", {name: "Process full video"}).click();
   await expect(page.locator("#progress-indicator")).toBeVisible();
   await expect(page.locator("#video-progress-heading")).toContainText("2 jobs ahead");

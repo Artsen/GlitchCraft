@@ -48,6 +48,18 @@
     effectMetadata: new Map(),
     sporadicDefaults: null,
     effectMetadataPromise: null,
+    basicControllers: new Map(),
+    basicTimers: new Map(),
+    applyingBasicResolution: false,
+    lastSchedule: null,
+    selectedEffectId: null,
+    videoEnabledEffects: new Map(),
+    resolverStates: new Map(),
+    metadataState: "loading",
+    metadataRequestCount: 0,
+    resolverRequestCount: 0,
+    selectionCount: 0,
+    performanceMarks: {},
   };
 
   // Kept inspectable while this transitional interface remains in one script.
@@ -172,7 +184,11 @@
         const mode = select.value;
         const value = {mode};
         if (mode === "smooth") {
-          value.periodFrames = Number(select.dataset.periodFrames || 6);
+          value.periodFrames = Number(
+            panel.querySelector(
+              `[data-variation-period="${CSS.escape(select.dataset.variationChannel)}"]`,
+            )?.value || select.dataset.periodFrames || 6,
+          );
         }
         return [select.dataset.variationChannel, value];
       }),
@@ -188,6 +204,9 @@
         const panel = temporalPanel(effect.id);
         return {
           ...effect,
+          enabled: imageState.videoEnabledEffects.has(effect.id)
+            ? imageState.videoEnabledEffects.get(effect.id)
+            : effect.enabled,
           intensity: temporalNumber(panel, "intensity"),
           timing: buildEffectTiming(effect.id),
           envelope: {
@@ -248,17 +267,493 @@
     return select;
   }
 
+  function basicField(section, effectId, labelText, role, options = {}) {
+    const input = labeledInput(section, effectId, labelText, `basic-${role}`, options);
+    input.dataset.basicRole = role;
+    return input;
+  }
+
+  function intensityCategory(value) {
+    const numeric = Number(value);
+    if (numeric <= 20) {
+      return "Subtle";
+    }
+    if (numeric <= 45) {
+      return "Light";
+    }
+    if (numeric <= 70) {
+      return "Moderate";
+    }
+    if (numeric <= 90) {
+      return "Strong";
+    }
+    return "Maximum";
+  }
+
+  function updateIntensityPresentation(input) {
+    const minimum = Number(input.min || 0);
+    const maximum = Number(input.max || 100);
+    const value = Math.min(maximum, Math.max(minimum, Number(input.value)));
+    input.value = String(value);
+    const percentage = maximum === minimum ? 0 : ((value - minimum) / (maximum - minimum)) * 100;
+    input.style.setProperty("--range-progress", `${percentage}%`);
+    input.setAttribute("aria-valuetext", `${value}, ${intensityCategory(value)} intensity`);
+  }
+
+  function effectEnabled(effectId) {
+    if (imageState.videoEnabledEffects.has(effectId)) {
+      return imageState.videoEnabledEffects.get(effectId);
+    }
+    return buildRecipeV1().effects.find((effect) => effect.id === effectId)?.enabled ?? false;
+  }
+
+  function nativeEffectCheckbox(effectId) {
+    const names = {
+      "legacy-horizontal-glitch": "glitch",
+      "legacy-distortion": "distortion",
+      "legacy-color-bleed": "color_bleed",
+      "legacy-scan-lines": "scan_lines",
+      "legacy-static": "static",
+      "legacy-flicker": "flicker",
+    };
+    return names[effectId] ? form.elements[names[effectId]] : null;
+  }
+
+  function updateEnabledEffectCount() {
+    const count = [...imageState.videoEnabledEffects.values()].filter(Boolean).length;
+    document.querySelector("#enabled-effect-count").textContent =
+      `${count} enabled`;
+  }
+
+  function updateRailItem(effectId) {
+    const item = document.querySelector(
+      `.effect-rail-item[data-effect-id="${CSS.escape(effectId)}"]`,
+    );
+    const panel = temporalPanel(effectId);
+    if (!item || !panel) {
+      return;
+    }
+    const enabledState = effectEnabled(effectId);
+    item.querySelector('[data-effect-enable]').checked = enabledState;
+    item.dataset.enabled = String(enabledState);
+    const card = document.querySelector(
+      `.control-card[data-effect-id="${CSS.escape(effectId)}"]`,
+    );
+    card?.setAttribute("aria-disabled", String(!enabledState));
+    const summary = panel.querySelector("[data-basic-summary]")?.textContent;
+    if (summary) {
+      item.querySelector("[data-effect-summary]").textContent = summary;
+    }
+    item.querySelector("[data-custom-status]").textContent =
+      panel.dataset.configurationOwnership === "custom" ? "Custom" : "";
+    if (imageState.selectedEffectId === effectId) {
+      document.querySelector("#selected-effect-status").textContent =
+        enabledState ? "Enabled" : "Disabled";
+    }
+    updateEnabledEffectCount();
+  }
+
+  function selectEffect(effectId, {focus = false} = {}) {
+    const startedAt = performance.now();
+    if (!document.querySelector(`.control-card[data-effect-id="${CSS.escape(effectId)}"]`)) {
+      return;
+    }
+    imageState.selectedEffectId = effectId;
+    imageState.selectionCount += 1;
+    for (const card of document.querySelectorAll(".control-card[data-effect-id]")) {
+      const selected = card.dataset.effectId === effectId;
+      card.hidden = !selected;
+      card.inert = !selected;
+    }
+    for (const item of document.querySelectorAll(".effect-rail-item")) {
+      const selected = item.dataset.effectId === effectId;
+      item.dataset.selected = String(selected);
+      const button = item.querySelector("[data-effect-select]");
+      if (selected) {
+        button.setAttribute("aria-current", "true");
+      } else {
+        button.removeAttribute("aria-current");
+      }
+    }
+    const metadata = imageState.effectMetadata.get(temporalPanel(effectId)?.dataset.effectType);
+    document.querySelector("#effect-inspector-heading").textContent =
+      metadata?.name || effectNames[temporalPanel(effectId)?.dataset.effectType] || "Effect controls";
+    document.querySelector("#effect-inspector-summary").textContent =
+      metadata?.basicControls?.intensityHelperText || "Adjust appearance and timing for this effect.";
+    updateRailItem(effectId);
+    if (focus) {
+      document.querySelector(
+        `.effect-rail-item[data-effect-id="${CSS.escape(effectId)}"] [data-effect-select]`,
+      )?.focus();
+    }
+    imageState.performanceMarks.effectSelectionMs = performance.now() - startedAt;
+  }
+
+  function setVideoEffectEnabled(effectId, nextEnabled) {
+    imageState.videoEnabledEffects.set(effectId, nextEnabled);
+    const native = nativeEffectCheckbox(effectId);
+    if (native && native.checked !== nextEnabled) {
+      native.checked = nextEnabled;
+      native.dispatchEvent(new Event("change", {bubbles: true}));
+    } else {
+      scheduleTemporalRefresh();
+    }
+    updateRailItem(effectId);
+  }
+
+  function createRailItem(card, metadata) {
+    const effectId = card.dataset.effectId;
+    if (document.querySelector(`.effect-rail-item[data-effect-id="${CSS.escape(effectId)}"]`)) {
+      return;
+    }
+    const item = document.createElement("li");
+    item.className = "effect-rail-item";
+    item.dataset.effectId = effectId;
+    item.dataset.selected = "false";
+    const enableLabel = document.createElement("label");
+    enableLabel.className = "effect-enable";
+    const enable = document.createElement("input");
+    enable.type = "checkbox";
+    enable.dataset.effectEnable = "";
+    enable.checked = effectEnabled(effectId);
+    enable.setAttribute("aria-label", `Enable ${metadata.name}`);
+    enable.addEventListener("change", () => setVideoEffectEnabled(effectId, enable.checked));
+    enableLabel.append(enable);
+    const select = document.createElement("button");
+    select.type = "button";
+    select.className = "effect-select";
+    select.dataset.effectSelect = "";
+    select.innerHTML =
+      `<strong></strong><span data-effect-summary>Resolving defaults…</span>` +
+      `<span data-custom-status></span>`;
+    select.querySelector("strong").textContent = metadata.name;
+    select.setAttribute("aria-label", `Edit ${metadata.name}`);
+    select.addEventListener("click", () => selectEffect(effectId));
+    item.append(enableLabel, select);
+    document.querySelector("#effects-rail-list").append(item);
+  }
+
+  function setResolverState(effectId, state, message = "") {
+    imageState.resolverStates.set(effectId, state);
+    const panel = temporalPanel(effectId);
+    if (!panel) {
+      return;
+    }
+    panel.dataset.resolverState = state;
+    const validation = panel.querySelector("[data-basic-validation]");
+    const retry = panel.querySelector("[data-retry-resolver]");
+    if (state === "loading") {
+      validation.textContent = "Resolving deterministic defaults…";
+      retry.hidden = true;
+    } else if (state === "error") {
+      validation.textContent = message || "Basic controls could not be resolved.";
+      retry.hidden = false;
+    } else {
+      if (validation.textContent === "Resolving deterministic defaults…") {
+        validation.textContent = "";
+      }
+      retry.hidden = true;
+    }
+    updateRailItem(effectId);
+  }
+
+  function videoRecipeReady() {
+    return (
+      imageState.metadataState === "ready" &&
+      [...imageState.videoEnabledEffects.entries()]
+        .filter(([, enabledState]) => enabledState)
+        .every(([effectId]) => imageState.resolverStates.get(effectId) === "ready")
+    );
+  }
+
+  function setBasicOwnership(panel, ownership, message = "") {
+    panel.dataset.configurationOwnership = ownership;
+    const status = panel.querySelector("[data-basic-status]");
+    const reset = panel.querySelector("[data-reset-basic]");
+    status.textContent =
+      message ||
+      (ownership === "custom" ? "Advanced timing is customized." : "Using Basic-derived settings.");
+    reset.hidden = ownership !== "custom";
+    updateRailItem(panel.dataset.effectId);
+  }
+
+  function applyResolvedSettings(panel, resolved) {
+    imageState.applyingBasicResolution = true;
+    try {
+      panel.querySelector('[data-temporal-role="intensity"]').value = String(resolved.intensity);
+      panel.querySelector('[data-temporal-role="mode"]').value = resolved.timing.mode;
+      panel.querySelector('[data-temporal-role="start"]').value = String(
+        resolved.timing.startSeconds ?? 0,
+      );
+      panel.querySelector('[data-temporal-role="end"]').value =
+        resolved.timing.endSeconds ?? "";
+      if (resolved.timing.mode === "sporadic") {
+        const values = {
+          frequency: resolved.timing.frequencyPerMinute,
+          "minimum-duration": resolved.timing.minimumDurationFrames,
+          "maximum-duration": resolved.timing.maximumDurationFrames,
+          "minimum-cooldown": resolved.timing.minimumCooldownFrames,
+          "maximum-cooldown": resolved.timing.maximumCooldownFrames,
+        };
+        for (const [role, value] of Object.entries(values)) {
+          panel.querySelector(`[data-temporal-role="${role}"]`).value = String(value);
+        }
+      }
+      panel.querySelector('[data-temporal-role="attack"]').value = String(
+        resolved.envelope.attackFrames,
+      );
+      panel.querySelector('[data-temporal-role="release"]').value = String(
+        resolved.envelope.releaseFrames,
+      );
+      panel.querySelector('[data-temporal-role="curve"]').value = resolved.envelope.curve;
+      for (const [channel, specification] of Object.entries(resolved.variation)) {
+        const select = panel.querySelector(`[data-variation-channel="${channel}"]`);
+        if (select) {
+          select.value = specification.mode;
+          select.dataset.periodFrames = String(specification.periodFrames || 6);
+          const period = panel.querySelector(`[data-variation-period="${channel}"]`);
+          if (period) {
+            period.value = String(specification.periodFrames || 6);
+          }
+        }
+      }
+    } finally {
+      imageState.applyingBasicResolution = false;
+    }
+  }
+
+  async function resolveBasicSettings(effectId, {announce = false} = {}) {
+    const panel = temporalPanel(effectId);
+    const metadata = imageState.effectMetadata.get(panel.dataset.effectType);
+    if (!metadata) {
+      setResolverState(effectId, "error", "Effect metadata is unavailable.");
+      return false;
+    }
+    const minimum = Number(panel.querySelector('[data-basic-role="minimum-duration"]').value);
+    const maximum = Number(panel.querySelector('[data-basic-role="maximum-duration"]').value);
+    const validation = panel.querySelector("[data-basic-validation]");
+    if (minimum > maximum) {
+      validation.textContent = "Minimum burst length cannot exceed maximum burst length.";
+      return false;
+    }
+    validation.textContent = "";
+    imageState.basicControllers.get(effectId)?.abort();
+    const controller = new AbortController();
+    imageState.basicControllers.set(effectId, controller);
+    imageState.resolverRequestCount += 1;
+    setResolverState(effectId, "loading");
+    const payload = {
+      contractVersion: 1,
+      effectType: metadata.type,
+      intensity: Number(panel.querySelector('[data-basic-role="intensity-number"]').value),
+      minimumDurationFrames: minimum,
+      maximumDurationFrames: maximum,
+    };
+    try {
+      const response = await fetch("/api/effects/resolve-basic", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, "Basic controls could not be resolved."));
+      }
+      const resolution = await response.json();
+      if (imageState.basicControllers.get(effectId) !== controller) {
+        return false;
+      }
+      applyResolvedSettings(panel, resolution.resolved);
+      panel.querySelector("[data-basic-summary]").textContent = [
+        resolution.summary.label,
+        resolution.summary.frequencyPerMinute === null
+          ? "Continuous activity"
+          : `About ${resolution.summary.frequencyPerMinute} events per minute`,
+        `${minimum}–${maximum} frames${metadata.basicControls.durationUserControllable ? " per burst" : " (used only after choosing burst timing)"}`,
+      ].join(" · ");
+      setBasicOwnership(
+        panel,
+        "basic",
+        announce ? "Basic controls replaced the previous custom settings." : "",
+      );
+      setResolverState(effectId, "ready");
+      updateRailItem(effectId);
+      updateTemporalVisibility();
+      return true;
+    } catch (error) {
+      if (error.name !== "AbortError") {
+        setResolverState(effectId, "error", error.message);
+      }
+      return false;
+    } finally {
+      if (imageState.basicControllers.get(effectId) === controller) {
+        imageState.basicControllers.delete(effectId);
+      }
+    }
+  }
+
+  function scheduleBasicResolution(effectId) {
+    window.clearTimeout(imageState.basicTimers.get(effectId));
+    imageState.basicTimers.set(
+      effectId,
+      window.setTimeout(async () => {
+        const panel = temporalPanel(effectId);
+        const wasCustom = panel.dataset.configurationOwnership === "custom";
+        if (await resolveBasicSettings(effectId, {announce: wasCustom})) {
+          scheduleTemporalRefresh();
+        }
+      }, 180),
+    );
+  }
+
+  function markAdvancedCustom(panel) {
+    const effectId = panel.dataset.effectId;
+    window.clearTimeout(imageState.basicTimers.get(effectId));
+    imageState.basicTimers.delete(effectId);
+    imageState.basicControllers.get(effectId)?.abort();
+    imageState.basicControllers.delete(effectId);
+    setBasicOwnership(panel, "custom");
+    panel.querySelector("[data-basic-summary]").textContent =
+      "Custom advanced timing · Exact values are shown below.";
+  }
+
   function installTimingPanel(card, metadata) {
     const effectId = card.dataset.effectId;
+    if (card.querySelector(".temporal-control")) {
+      return;
+    }
+    if (!imageState.videoEnabledEffects.has(effectId)) {
+      imageState.videoEnabledEffects.set(
+        effectId,
+        buildRecipeV1().effects.find((effect) => effect.id === effectId)?.enabled ?? false,
+      );
+    }
     const defaults = metadata.naturalVideoDefaults;
     const timing = defaults.timing;
     const envelope = defaults.envelope;
     const sporadicDefaults = imageState.sporadicDefaults;
+    const container = document.createElement("div");
+    container.className = "temporal-control";
+    container.dataset.effectId = effectId;
+    container.dataset.effectType = metadata.type;
+    container.dataset.configurationOwnership = "basic";
+    const basic = document.createElement("fieldset");
+    basic.className = "basic-effect-controls";
+    const basicLegend = document.createElement("legend");
+    basicLegend.textContent = "Basic controls";
+    const basicGrid = document.createElement("div");
+    basicGrid.className = "basic-control-grid";
+    const intensityRange = basicField(
+      basicGrid,
+      effectId,
+      metadata.basicControls.intensityLabel,
+      "intensity",
+      {
+        type: "range",
+        min: metadata.basicControls.intensityRange.minimum,
+        max: metadata.basicControls.intensityRange.maximum,
+        step: "1",
+        value: metadata.basicControls.defaultIntensity,
+      },
+    );
+    intensityRange.setAttribute(
+      "aria-describedby",
+      `basic-${effectId}-helper basic-${effectId}-status`,
+    );
+    intensityRange.classList.add("effect-intensity-slider");
+    updateIntensityPresentation(intensityRange);
+    basicField(basicGrid, effectId, "Intensity value", "intensity-number", {
+      min: metadata.basicControls.intensityRange.minimum,
+      max: metadata.basicControls.intensityRange.maximum,
+      step: "1",
+      value: metadata.basicControls.defaultIntensity,
+    });
+    const minimumDuration = basicField(
+      basicGrid,
+      effectId,
+      "Minimum burst length (frames)",
+      "minimum-duration",
+      {
+        min: metadata.basicControls.allowedDurationFrames.minimum,
+        max: metadata.basicControls.allowedDurationFrames.maximum,
+        step: "1",
+        value: metadata.basicControls.defaultDurationFrames.minimum,
+      },
+    );
+    const maximumDuration = basicField(
+      basicGrid,
+      effectId,
+      "Maximum burst length (frames)",
+      "maximum-duration",
+      {
+        min: metadata.basicControls.allowedDurationFrames.minimum,
+        max: metadata.basicControls.allowedDurationFrames.maximum,
+        step: "1",
+        value: metadata.basicControls.defaultDurationFrames.maximum,
+      },
+    );
+    minimumDuration.disabled = maximumDuration.disabled =
+      !metadata.basicControls.durationUserControllable;
+    const helper = document.createElement("p");
+    helper.id = `basic-${effectId}-helper`;
+    helper.className = "field-help";
+    helper.textContent = metadata.basicControls.intensityHelperText;
+    const durationContext = document.createElement("p");
+    durationContext.dataset.durationContext = "";
+    durationContext.className = "field-help";
+    const basicSummary = document.createElement("p");
+    basicSummary.dataset.basicSummary = "";
+    basicSummary.className = "basic-summary";
+    const validation = document.createElement("p");
+    validation.dataset.basicValidation = "";
+    validation.className = "field-error";
+    validation.id = `basic-${effectId}-validation`;
+    validation.setAttribute("role", "alert");
+    minimumDuration.setAttribute("aria-describedby", validation.id);
+    maximumDuration.setAttribute("aria-describedby", validation.id);
+    const ownership = document.createElement("p");
+    ownership.id = `basic-${effectId}-status`;
+    ownership.dataset.basicStatus = "";
+    ownership.className = "quiet-status";
+    ownership.textContent = "Using Basic-derived settings.";
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "action action-quiet compact-action";
+    reset.dataset.resetBasic = "";
+    reset.textContent = "Reset to Basic controls";
+    reset.hidden = true;
+    reset.addEventListener("click", async () => {
+      if (await resolveBasicSettings(effectId, {announce: true})) {
+        scheduleTemporalRefresh();
+      }
+    });
+    const retryResolver = document.createElement("button");
+    retryResolver.type = "button";
+    retryResolver.className = "action action-quiet compact-action";
+    retryResolver.dataset.retryResolver = "";
+    retryResolver.textContent = "Retry this effect";
+    retryResolver.hidden = true;
+    retryResolver.addEventListener("click", () => resolveBasicSettings(effectId, {announce: true}));
+    basic.append(
+      basicLegend,
+      basicGrid,
+      helper,
+      durationContext,
+      basicSummary,
+      validation,
+      ownership,
+      reset,
+      retryResolver,
+    );
+    const appearance = document.createElement("section");
+    appearance.className = "appearance-effect-controls";
+    const appearanceHeading = document.createElement("h3");
+    appearanceHeading.textContent = "Appearance";
+    appearance.append(appearanceHeading, ...card.childNodes);
     const details = document.createElement("details");
-    details.className = "temporal-control";
-    details.dataset.effectId = effectId;
+    details.className = "advanced-effect-controls";
     const summary = document.createElement("summary");
-    summary.textContent = "Advanced timing";
+    summary.textContent = "Advanced controls";
     const fieldset = document.createElement("fieldset");
     const legend = document.createElement("legend");
     legend.textContent = `${metadata.name} timing`;
@@ -296,7 +791,7 @@
     labeledInput(sporadic, effectId, "Events per minute", "frequency", {
       min: "0.1",
       max: "120",
-      step: "0.1",
+      step: "any",
       value: timing.frequencyPerMinute ?? sporadicDefaults.frequencyPerMinute,
     });
     labeledInput(sporadic, effectId, "Minimum duration (frames)", "minimum-duration", {
@@ -338,10 +833,10 @@
       step: "1",
       value: envelope.releaseFrames,
     });
-    labeledInput(envelopeFields, effectId, "Maximum intensity", "intensity", {
+    labeledInput(envelopeFields, effectId, "Visual Strength", "intensity", {
       min: "0",
       max: "1",
-      step: "0.05",
+      step: "any",
       value: "1",
     });
     labeledSelect(
@@ -374,33 +869,112 @@
       );
       select.dataset.variationChannel = channelName;
       select.dataset.periodFrames = String(channel.default.periodFrames || 6);
+      if (channel.supportedModes.includes("smooth")) {
+        const period = labeledInput(
+          fieldset,
+          effectId,
+          `${channelName} smooth period (frames)`,
+          `variation-period-${channelName}`,
+          {
+            min: "2",
+            max: "3600",
+            step: "1",
+            value: channel.default.periodFrames || 6,
+          },
+        );
+        period.dataset.variationPeriod = channelName;
+      }
     }
     const help = document.createElement("p");
     help.className = "field-help";
     help.textContent =
       "Durations and cooldowns use decoded frames. Schedules are seeded and repeat after restart.";
     fieldset.append(help);
+    const seed = document.createElement("p");
+    seed.className = "field-help";
+    seed.textContent = "Recipe seed: ";
+    const seedValue = document.createElement("output");
+    seedValue.dataset.recipeSeed = "";
+    seedValue.textContent = imageState.seed ?? "assigned after upload";
+    seed.append(seedValue);
+    fieldset.append(seed);
     details.append(summary, fieldset);
-    card.append(details);
+    container.append(basic, details);
+    card.replaceChildren(container, appearance);
+    document.querySelector("#effect-inspector-panels").append(card);
+    createRailItem(card, metadata);
+    if (!imageState.selectedEffectId && effectEnabled(effectId)) {
+      selectEffect(effectId);
+    } else if (imageState.selectedEffectId) {
+      selectEffect(imageState.selectedEffectId);
+    }
+  }
+
+  function organizeEffectCards() {
+    const target =
+      currentMode() === "video"
+        ? document.querySelector("#effect-inspector-panels")
+        : document.querySelector("#effect-controls .control-grid");
+    for (const card of document.querySelectorAll(".control-card[data-effect-id]")) {
+      target.append(card);
+      if (currentMode() === "image") {
+        card.hidden = false;
+        card.inert = false;
+      }
+    }
+    if (currentMode() === "video" && imageState.selectedEffectId) {
+      selectEffect(imageState.selectedEffectId);
+    }
   }
 
   async function loadEffectMetadata() {
-    const response = await fetch("/api/effects");
-    if (!response.ok) {
-      throw new Error("Effect timing metadata could not be loaded.");
-    }
-    const payload = await response.json();
-    imageState.sporadicDefaults = payload.sporadicControlDefaults;
-    for (const metadata of payload.effects) {
-      imageState.effectMetadata.set(metadata.type, metadata);
-      const card = document.querySelector(
-        `.control-card[data-effect-type="${CSS.escape(metadata.type)}"]`,
-      );
-      if (card) {
-        installTimingPanel(card, metadata);
+    const state = document.querySelector("#effect-metadata-state");
+    const retry = document.querySelector("#retry-effect-metadata");
+    imageState.metadataState = "loading";
+    imageState.metadataRequestCount += 1;
+    state.dataset.state = "loading";
+    state.textContent = "Loading effect controls…";
+    retry.hidden = true;
+    const startedAt = performance.now();
+    try {
+      const response = await fetch("/api/effects");
+      if (!response.ok) {
+        throw new Error("Effect timing metadata could not be loaded.");
       }
+      const payload = await response.json();
+      imageState.sporadicDefaults = payload.sporadicControlDefaults;
+      const resolutions = payload.effects.map(async (metadata) => {
+        imageState.effectMetadata.set(metadata.type, metadata);
+        const card = document.querySelector(
+          `.control-card[data-effect-type="${CSS.escape(metadata.type)}"]`,
+        );
+        if (!card) {
+          return;
+        }
+        installTimingPanel(card, metadata);
+        const resolved = await resolveBasicSettings(card.dataset.effectId);
+        if (!resolved) {
+          throw new Error(`${metadata.name} defaults did not resolve.`);
+        }
+      });
+      imageState.metadataState = "ready";
+      imageState.performanceMarks.metadataToFirstInspectorMs = performance.now() - startedAt;
+      const results = await Promise.allSettled(resolutions);
+      const failed = results.filter((result) => result.status === "rejected").length;
+      state.dataset.state = failed ? "warning" : "ready";
+      state.textContent = failed
+        ? `${payload.effects.length - failed} effects ready; ${failed} need attention.`
+        : `${payload.effects.length} effects ready`;
+      updateTemporalVisibility();
+      organizeEffectCards();
+      return results;
+    } catch (error) {
+      imageState.metadataState = "error";
+      state.dataset.state = "error";
+      state.textContent = `${error.message} The current preview is preserved.`;
+      retry.hidden = false;
+      throw error;
     }
-    updateTemporalVisibility();
   }
 
   function updateTemporalVisibility() {
@@ -410,7 +984,8 @@
       if (!panel) {
         continue;
       }
-      panel.hidden = currentMode() !== "video" || !effect.enabled;
+      panel.hidden = false;
+      panel.dataset.effectEnabled = String(effectEnabled(effect.id));
       const mode = panel.querySelector('[data-temporal-role="mode"]').value;
       const sporadic = panel.querySelector('[data-timing-group="sporadic"]');
       sporadic.hidden = mode !== "sporadic";
@@ -419,6 +994,31 @@
       }
       const end = panel.querySelector('[data-temporal-role="end"]');
       end.required = mode === "range";
+      for (const select of panel.querySelectorAll("[data-variation-channel]")) {
+        const period = panel.querySelector(
+          `[data-variation-period="${CSS.escape(select.dataset.variationChannel)}"]`,
+        );
+        if (period) {
+          period.disabled = select.value !== "smooth";
+          period.closest(".temporal-field").hidden = period.disabled;
+        }
+      }
+    }
+  }
+
+  function updateBasicDurationContexts() {
+    const frameRate = Number(imageState.videoSource?.frameRate || 0);
+    for (const panel of document.querySelectorAll(".temporal-control")) {
+      const minimum = Number(
+        panel.querySelector('[data-basic-role="minimum-duration"]').value,
+      );
+      const maximum = Number(
+        panel.querySelector('[data-basic-role="maximum-duration"]').value,
+      );
+      panel.querySelector("[data-duration-context]").textContent =
+        frameRate > 0
+          ? `${(minimum / frameRate).toFixed(2)}–${(maximum / frameRate).toFixed(2)} seconds at ${frameRate.toFixed(2)} fps`
+          : "Frame durations will be shown in seconds after a video is uploaded.";
     }
   }
 
@@ -620,12 +1220,22 @@
 
   function updateMode() {
     const imageMode = currentMode() === "image";
+    document.body.dataset.mode = imageMode ? "image" : "video";
     submitButton.textContent = imageMode ? "Upload image" : "Create video preview";
     fileInput.accept = imageMode
       ? ".png,.jpg,.jpeg,.bmp,.tif,.tiff"
       : ".mp4,.avi,.mov,.mkv";
+    document.querySelector("#workspace-mode-status").textContent =
+      imageMode ? "Image mode" : "Video mode";
+    document.querySelector("#file-support-help").textContent = imageMode
+      ? "Supported images: PNG, JPEG, BMP, and TIFF."
+      : "Supported videos: MP4, AVI, MOV, and MKV.";
+    document.querySelector("#preview-section").hidden = imageMode;
     if (imageState.sourceId) {
       imageWorkspace.hidden = !imageMode;
+    }
+    if (imageState.effectMetadata.size) {
+      organizeEffectCards();
     }
     updateTemporalVisibility();
   }
@@ -637,10 +1247,28 @@
       `${form.elements.pixel_size.value} px`;
   }
 
+  function setPreviewStageState(state, heading, detail) {
+    const stage = document.querySelector("#video-preview-stage");
+    const message = document.querySelector("#preview-state");
+    stage.dataset.state = state;
+    stage.setAttribute("aria-busy", String(state === "loading"));
+    message.querySelector("strong").textContent = heading;
+    message.querySelector("span").textContent = detail;
+    document.querySelector("#retry-video-preview").hidden = state !== "error";
+  }
+
   async function submitVideoPreview() {
     const file = fileInput.files[0];
     if (!file) {
       setNotice("Choose a video before continuing.", "error");
+      return;
+    }
+    if (!videoRecipeReady()) {
+      setNotice(
+        "Enabled effects must finish loading successfully before a video preview can be created.",
+        "error",
+      );
+      document.querySelector("#effect-metadata-state").focus?.();
       return;
     }
     submitButton.disabled = true;
@@ -648,7 +1276,11 @@
     const body = new FormData();
     body.append("video", file);
     try {
-      await imageState.effectMetadataPromise;
+      setPreviewStageState(
+        "loading",
+        "Inspecting video",
+        "The previous preview remains visible until the new frame is ready.",
+      );
       const response = await fetch("/api/video-sources", {method: "POST", body});
       if (!response.ok) {
         throw new Error(await errorMessage(response, "The video could not be uploaded."));
@@ -656,6 +1288,10 @@
       const source = await response.json();
       imageState.videoSource = source;
       imageState.seed = source.seed;
+      for (const output of document.querySelectorAll("[data-recipe-seed]")) {
+        output.textContent = String(source.seed);
+      }
+      updateBasicDurationContexts();
       document.querySelector("#video-source-metadata").textContent =
         `${source.originalName} · ${source.width} × ${source.height} · ` +
         `${source.durationSeconds.toFixed(2)}s · ${source.videoCodec}` +
@@ -663,8 +1299,9 @@
       const timeInput = document.querySelector("#video-preview-time");
       timeInput.max = String(Math.max(0, source.durationSeconds - 0.001));
       document.querySelector("#preview-section").hidden = false;
-      await requestEffectSchedule();
-      await requestVideoPreview();
+      document.querySelector("#workspace-source-status").textContent = source.originalName;
+      document.querySelector("#render-status-badge").textContent = "Ready to render";
+      await Promise.allSettled([requestEffectSchedule(), requestVideoPreview()]);
       setNotice("");
     } catch (error) {
       setNotice(error.message, "error");
@@ -683,6 +1320,11 @@
     const controller = new AbortController();
     const revision = ++imageState.videoPreviewRevision;
     imageState.videoPreviewController = controller;
+    setPreviewStageState(
+      "loading",
+      "Updating preview",
+      "The previous frame stays visible while this timestamp is processed.",
+    );
     try {
       const response = await fetch(
         `/api/video-sources/${encodeURIComponent(source.sourceId)}/preview`,
@@ -706,6 +1348,7 @@
       releaseVideoPreview();
       imageState.videoPreviewUrl = URL.createObjectURL(blob);
       document.querySelector("#preview-image").src = imageState.videoPreviewUrl;
+      setPreviewStageState("ready", "Preview ready", "Processed frame is current.");
       const activeCount = Number(response.headers.get("X-GlitchCraft-Active-Effect-Count") || 0);
       const activeIds = (response.headers.get("X-GlitchCraft-Active-Effect-Ids") || "")
         .split(",")
@@ -714,10 +1357,15 @@
         ? `${activeCount} scheduled ${activeCount === 1 ? "effect" : "effects"} active: ${activeIds
             .map((id) => effectNames[buildRecipeV1().effects.find((effect) => effect.id === id)?.type] || id)
             .join(", ")}.`
-        : "No scheduled effects are active at this preview time.";
+        : "No scheduled effects are active here.";
     } catch (error) {
       if (error.name !== "AbortError" && revision === imageState.videoPreviewRevision) {
         setNotice(error.message, "error");
+        setPreviewStageState(
+          "error",
+          "Preview could not be updated",
+          `${error.message} The previous frame is still available.`,
+        );
       }
     } finally {
       if (imageState.videoPreviewController === controller) {
@@ -742,12 +1390,17 @@
   }
 
   function renderEffectSchedule(schedule) {
+    imageState.lastSchedule = schedule;
     const enabledIds = new Set(
       buildRecipeV1()
         .effects.filter((effect) => effect.enabled)
         .map((effect) => effect.id),
     );
     const effects = schedule.effects.filter((effect) => enabledIds.has(effect.effectId));
+    const [rateNumerator, rateDenominator = 1] = String(schedule.frameRate)
+      .split("/")
+      .map(Number);
+    const frameRate = rateNumerator / rateDenominator;
     const summaries = effects.map((effect) => {
       const name = effectNames[effect.type] || effect.type;
       if (effect.mode === "continuous" || effect.mode === "range") {
@@ -759,9 +1412,11 @@
           : `${name}: inactive in the selected range`;
       }
       const first = effect.events[0];
+      const affectedSeconds =
+        effect.events.reduce((total, event) => total + event.durationFrames, 0) / frameRate;
       return `${name}: ${effect.eventCount} ${effect.eventCount === 1 ? "burst" : "bursts"}${
         first ? `, first at ${formatScheduleTime(first.startSeconds)}` : ""
-      }`;
+      }, about ${affectedSeconds.toFixed(2)}s affected`;
     });
     document.querySelector("#schedule-status").textContent =
       summaries.join(" · ") || "No enabled effects are scheduled.";
@@ -782,6 +1437,9 @@
       }
       eventList.append(item);
     }
+    document.querySelector("#jump-next-glitch").disabled = !effects.some(
+      (effect) => effect.events.length,
+    );
   }
 
   async function requestEffectSchedule() {
@@ -793,7 +1451,11 @@
     const controller = new AbortController();
     const revision = ++imageState.scheduleRevision;
     imageState.scheduleController = controller;
-    document.querySelector("#schedule-status").textContent = "Compiling deterministic schedule…";
+    document.querySelector("#schedule-summary").setAttribute("aria-busy", "true");
+    if (!imageState.lastSchedule) {
+      document.querySelector("#schedule-status").textContent =
+        "Compiling deterministic schedule…";
+    }
     try {
       const response = await fetch(
         `/api/video-sources/${encodeURIComponent(source.sourceId)}/effect-schedule`,
@@ -816,6 +1478,9 @@
         document.querySelector("#schedule-status").textContent = error.message;
       }
     } finally {
+      if (revision === imageState.scheduleRevision) {
+        document.querySelector("#schedule-summary").setAttribute("aria-busy", "false");
+      }
       if (imageState.scheduleController === controller) {
         imageState.scheduleController = null;
       }
@@ -824,11 +1489,46 @@
 
   function scheduleTemporalRefresh() {
     updateTemporalVisibility();
+    updateBasicDurationContexts();
     schedulePreview();
     window.clearTimeout(imageState.scheduleTimer);
     if (imageState.videoSource && currentMode() === "video") {
       imageState.scheduleTimer = window.setTimeout(requestEffectSchedule, 225);
     }
+  }
+
+  function nextScheduledEvent() {
+    const events = (imageState.lastSchedule?.effects || [])
+      .filter((effect) => effect.mode === "sporadic")
+      .flatMap((effect) => effect.events || [])
+      .sort((left, right) => left.startSeconds - right.startSeconds);
+    if (!events.length) {
+      return;
+    }
+    const time = Number(document.querySelector("#video-preview-time").value);
+    const next = events.find((event) => event.startSeconds > time + 0.000001);
+    const selected = next || events[0];
+    document.querySelector("#video-preview-time").value = String(selected.startSeconds);
+    document.querySelector("#preview-active-state").textContent = next
+      ? `Jumped to the next scheduled glitch at ${selected.startSeconds.toFixed(2)} seconds.`
+      : `Wrapped to the first scheduled glitch at ${selected.startSeconds.toFixed(2)} seconds.`;
+    requestVideoPreview();
+  }
+
+  function regeneratePatterns() {
+    const values = new Uint32Array(2);
+    crypto.getRandomValues(values);
+    const generated =
+      (values[0] * 0x200000 + (values[1] >>> 11)) % Number.MAX_SAFE_INTEGER;
+    imageState.seed =
+      generated === imageState.seed ? (generated + 1) % Number.MAX_SAFE_INTEGER : generated;
+    for (const output of document.querySelectorAll("[data-recipe-seed]")) {
+      output.textContent = String(imageState.seed);
+    }
+    document.querySelector("#pattern-status").textContent =
+      `All stochastic effect patterns regenerated with seed ${imageState.seed}.`;
+    requestEffectSchedule();
+    requestVideoPreview();
   }
 
   const effectNames = {
@@ -1102,6 +1802,10 @@
     if (!imageState.videoSource) {
       return;
     }
+    if (!videoRecipeReady()) {
+      setNotice("Resolve every enabled effect before processing the full video.", "error");
+      return;
+    }
     const processButton = document.querySelector("#process-full");
     const cancelButton = document.querySelector("#cancel-processing");
     stopVideoPolling();
@@ -1129,6 +1833,9 @@
       const job = await response.json();
       imageState.videoJobId = job.jobId;
       progressPanel.hidden = false;
+      const renderStatus = document.querySelector("#render-status-badge");
+      renderStatus.dataset.state = "running";
+      renderStatus.textContent = "Rendering";
       progressBar.value = 0;
       if (!document.querySelector("#video-result").hidden) {
         document.querySelector("#video-result-heading").textContent = "Previous processed video";
@@ -1138,6 +1845,9 @@
       processButton.disabled = false;
       cancelButton.disabled = true;
       setNotice(error.message, "error");
+      const renderStatus = document.querySelector("#render-status-badge");
+      renderStatus.dataset.state = "error";
+      renderStatus.textContent = "Render failed";
     }
   }
 
@@ -1172,6 +1882,9 @@
         document.querySelector("#download-link").href = `${job.outputUrl}/download`;
         document.querySelector("#video-result-heading").textContent = "Processed video";
         document.querySelector("#video-result").hidden = false;
+        const renderStatus = document.querySelector("#render-status-badge");
+        renderStatus.dataset.state = "complete";
+        renderStatus.textContent = "Completed";
         return;
       }
       if (job.state === "failed" || job.state === "canceled") {
@@ -1179,6 +1892,9 @@
         document.querySelector("#process-full").disabled = false;
         document.querySelector("#cancel-processing").disabled = true;
         imageState.videoCancelPending = false;
+        const renderStatus = document.querySelector("#render-status-badge");
+        renderStatus.dataset.state = job.state === "failed" ? "error" : "ready";
+        renderStatus.textContent = job.state === "failed" ? "Render failed" : "Canceled";
         if (job.state === "failed") {
           setNotice(job.error?.message || "Video processing failed.", "error");
         }
@@ -1219,14 +1935,55 @@
     if (event.target.matches('input[type="range"]')) {
       updateRangeOutputs();
     }
-    if (event.target.closest("#effect-controls")) {
+    const basicRole = event.target.dataset.basicRole;
+    if (basicRole) {
+      const panel = event.target.closest(".temporal-control");
+      if (basicRole === "intensity") {
+        updateIntensityPresentation(event.target);
+        panel.querySelector('[data-basic-role="intensity-number"]').value = event.target.value;
+      } else if (basicRole === "intensity-number") {
+        const range = panel.querySelector('[data-basic-role="intensity"]');
+        const clamped = Math.min(
+          Number(range.max),
+          Math.max(Number(range.min), Number(event.target.value || range.min)),
+        );
+        event.target.value = String(clamped);
+        range.value = String(clamped);
+        updateIntensityPresentation(range);
+      }
+      scheduleBasicResolution(panel.dataset.effectId);
+    } else if (
+      event.target.matches("[data-temporal-role]") &&
+      !imageState.applyingBasicResolution
+    ) {
+      const panel = event.target.closest(".temporal-control");
+      markAdvancedCustom(panel);
+      scheduleTemporalRefresh();
+    } else if (event.target.closest(".control-card")) {
       scheduleTemporalRefresh();
     }
   });
   form.addEventListener("change", (event) => {
     if (event.target.name === "mode") {
       updateMode();
-    } else if (event.target.closest("#effect-controls")) {
+    } else if (event.target.dataset.basicRole) {
+      scheduleBasicResolution(event.target.closest(".temporal-control").dataset.effectId);
+    } else if (
+      event.target.matches("[data-temporal-role]") &&
+      !imageState.applyingBasicResolution
+    ) {
+      const panel = event.target.closest(".temporal-control");
+      markAdvancedCustom(panel);
+      scheduleTemporalRefresh();
+    } else if (event.target.closest(".control-card")) {
+      const card = event.target.closest(".control-card");
+      if (
+        currentMode() === "video" &&
+        event.target.matches('.appearance-effect-controls input[type="checkbox"]')
+      ) {
+        imageState.videoEnabledEffects.set(card.dataset.effectId, event.target.checked);
+        updateRailItem(card.dataset.effectId);
+      }
       scheduleTemporalRefresh();
     }
   });
@@ -1239,7 +1996,7 @@
   toggleSubControls("flicker", "#flicker-params");
   imageState.effectMetadataPromise = loadEffectMetadata().catch((error) => {
     setNotice(error.message, "error");
-    throw error;
+    return [];
   });
   updateRangeOutputs();
   updateMode();
@@ -1248,6 +2005,24 @@
   newImageButton.addEventListener("click", resetImageWorkspace);
   document.querySelector("#process-full").addEventListener("click", processFullVideo);
   document.querySelector("#video-preview-time").addEventListener("input", schedulePreview);
+  document.querySelector("#jump-next-glitch").addEventListener("click", nextScheduledEvent);
+  document.querySelector("#regenerate-patterns").addEventListener("click", regeneratePatterns);
+  document.querySelector("#retry-effect-metadata").addEventListener("click", () => {
+    imageState.effectMetadataPromise = loadEffectMetadata().catch((error) => {
+      setNotice(error.message, "error");
+      return [];
+    });
+  });
+  document.querySelector("#retry-video-preview").addEventListener("click", requestVideoPreview);
+  for (const button of document.querySelectorAll("[data-editor-view]")) {
+    button.addEventListener("click", () => {
+      const view = button.dataset.editorView;
+      document.querySelector("#preview-section").dataset.mobileView = view;
+      for (const peer of document.querySelectorAll("[data-editor-view]")) {
+        peer.setAttribute("aria-pressed", String(peer === button));
+      }
+    });
+  }
   document.querySelector("#cancel-processing").addEventListener("click", async () => {
     if (imageState.videoJobId && !imageState.videoCancelPending) {
       imageState.videoCancelPending = true;
@@ -1272,12 +2047,22 @@
     }
   });
   document.querySelector("#cancel-preview").addEventListener("click", () => {
-    document.querySelector("#preview-section").hidden = true;
     stopVideoPolling();
     releaseVideoPreview();
     imageState.videoPollRevision += 1;
     imageState.videoJobId = null;
     imageState.videoSource = null;
+    imageState.lastSchedule = null;
+    document.querySelector("#jump-next-glitch").disabled = true;
+    document.querySelector("#preview-image").removeAttribute("src");
+    document.querySelector("#video-source-metadata").textContent = "Choose a video to begin.";
+    document.querySelector("#workspace-source-status").textContent = "No source selected";
+    document.querySelector("#render-status-badge").textContent = "Ready for a source";
+    setPreviewStageState(
+      "empty",
+      "No video loaded",
+      "Choose a local video above. The editor remains ready while it loads.",
+    );
     fileInput.value = "";
     fileInput.focus();
   });
@@ -1285,14 +2070,27 @@
     stopVideoPolling();
     releaseVideoPreview();
     document.querySelector("#video-result").hidden = true;
-    document.querySelector("#preview-section").hidden = true;
     fileInput.value = "";
     fileInput.focus();
   });
+  imageState.performanceMarks.shellRenderMs = performance.now();
+  window.__glitchcraftReview = {
+    reloadEffectMetadata: () => loadEffectMetadata(),
+    selectEffect: (effectId) => selectEffect(effectId),
+    metrics: () => ({
+      metadataRequests: imageState.metadataRequestCount,
+      resolverRequests: imageState.resolverRequestCount,
+      selections: imageState.selectionCount,
+      ...imageState.performanceMarks,
+    }),
+  };
   window.addEventListener("pagehide", () => {
     stopVideoPolling();
     releaseVideoPreview();
     imageState.scheduleController?.abort();
+    for (const controller of imageState.basicControllers.values()) {
+      controller.abort();
+    }
     window.clearTimeout(imageState.scheduleTimer);
   });
 })();

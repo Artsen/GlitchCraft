@@ -1,6 +1,6 @@
 # Effect recipes
 
-GlitchCraft 0.3.0 supports recipe schema versions 1 and 2. Recipe documents are
+GlitchCraft 0.3.1 supports recipe schema versions 1 and 2. Recipe documents are
 independently versioned inside manifest-v2 records, so adding Recipe v2 does not
 change the manifest, storage, or video-job schemas.
 
@@ -84,3 +84,11 @@ may contain Recipe v1 or Recipe v2. Existing files load without migration or
 rewriting. Recipe v2 persists only its portable contract; compiled intervals and
 random-generator state are never stored. Restart recovery recompiles the same
 schedule from the recipe, source timeline, effect ID, and isolated namespaces.
+# Progressive Recipe v2 controls
+
+Basic controls are an authoring convenience, not a persisted schema. Basic Intensity is an
+overall amount macro; Advanced Visual Strength remains the Recipe v2 `intensity` value and
+Advanced Activity remains exact timing frequency/cooldown. Resolution stores only canonical
+Recipe v2 fields. Profile version 1 is not needed to replay an output. Burst lengths are
+deterministically selected inside the stored frame bounds, and changing the root seed
+regenerates every stochastic pattern. See [progressive-controls.md](progressive-controls.md).

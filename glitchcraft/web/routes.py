@@ -27,7 +27,14 @@ from werkzeug.utils import secure_filename
 from glitchcraft.contracts.effects import MAX_SEED, Recipe, RecipeDocument, RecipeV2
 from glitchcraft.contracts.image_workflow import ImageRecipeRequest, ImageSourceOptions
 from glitchcraft.contracts.legacy import FullVideoRequest, LegacyParameters, UploadMode
+from glitchcraft.contracts.progressive import (
+    BASIC_CONTROL_CONTRACT_VERSION,
+    BASIC_EFFECT_PROFILE_VERSION,
+    BasicEffectControlContract,
+    BasicInferenceRequest,
+)
 from glitchcraft.effects.engine import apply_effect_stack
+from glitchcraft.effects.progressive import infer_basic_control, resolve_basic_control
 from glitchcraft.effects.registry import EFFECT_REGISTRY, SPORADIC_CONTROL_DEFAULTS
 from glitchcraft.effects.temporal import MediaTimelineContext, compile_recipe
 from glitchcraft.errors import ExternalToolError, GlitchCraftError, QueueCapacityError
@@ -419,6 +426,15 @@ def metadata() -> Response | tuple[Response, int]:
             "scheduleInspection": "/api/video-sources/{sourceId}/effect-schedule",
             "effectMetadata": url_for("glitchcraft.effects"),
         },
+        progressiveEffectControls={
+            "contractVersion": BASIC_CONTROL_CONTRACT_VERSION,
+            "profileVersion": BASIC_EFFECT_PROFILE_VERSION,
+            "resolver": url_for("glitchcraft.resolve_basic_effect"),
+            "inference": url_for("glitchcraft.infer_basic_effect"),
+            "supportedEffects": [effect_type.value for effect_type in EFFECT_REGISTRY],
+            "advancedCustomizationAvailable": True,
+            "intensityRange": {"minimum": 0, "maximum": 100},
+        },
         library={
             "imageSources": len(repository.list_sources()) if repository.available else 0,
             "imageOutputs": len(repository.list_outputs()) if repository.available else 0,
@@ -574,9 +590,59 @@ def effects() -> Response:
         schemaVersion=1,
         recipeSchemaVersion=RECIPE_SCHEMA_VERSION,
         supportedRecipeSchemaVersions=[1, 2],
+        basicControlContractVersion=BASIC_CONTROL_CONTRACT_VERSION,
+        basicEffectProfileVersion=BASIC_EFFECT_PROFILE_VERSION,
+        basicResolver=url_for("glitchcraft.resolve_basic_effect"),
+        basicInference=url_for("glitchcraft.infer_basic_effect"),
         sporadicControlDefaults=SPORADIC_CONTROL_DEFAULTS.model_dump(by_alias=True, mode="json"),
         effects=effect_metadata(),
     )
+
+
+@bp.post("/api/effects/resolve-basic")
+def resolve_basic_effect() -> Response | tuple[Response, int]:
+    try:
+        resolution = resolve_basic_control(
+            BasicEffectControlContract.model_validate(request.get_json(silent=True))
+        )
+        response = jsonify(
+            contractVersion=resolution.contract_version,
+            profileVersion=resolution.profile_version,
+            effectType=resolution.effect_type,
+            resolved=resolution.resolved.model_dump(by_alias=True, mode="json"),
+            summary=resolution.summary,
+            warnings=list(resolution.warnings),
+        )
+        response.headers["Cache-Control"] = "private, max-age=300"
+        return response
+    except LookupError as exc:
+        return jsonify(status="error", message=str(exc)), 404
+    except (ValidationError, ValueError) as exc:
+        return _validation_error(exc)
+
+
+@bp.post("/api/effects/infer-basic")
+def infer_basic_effect() -> Response | tuple[Response, int]:
+    try:
+        payload = BasicInferenceRequest.model_validate(request.get_json(silent=True))
+        inference = infer_basic_control(payload.effect_type, payload.effect)
+        response = jsonify(
+            contractVersion=inference.contract_version,
+            profileVersion=inference.profile_version,
+            effectType=inference.effect_type,
+            status=inference.status,
+            intensity=inference.intensity,
+            nearestIntensity=inference.nearest_intensity,
+            minimumDurationFrames=inference.minimum_duration_frames,
+            maximumDurationFrames=inference.maximum_duration_frames,
+            summary=inference.summary,
+        )
+        response.headers["Cache-Control"] = "private, max-age=300"
+        return response
+    except LookupError as exc:
+        return jsonify(status="error", message=str(exc)), 404
+    except (ValidationError, ValueError) as exc:
+        return _validation_error(exc)
 
 
 @bp.get("/api/storage")
