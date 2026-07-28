@@ -418,7 +418,8 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
 
   await page.locator("#video-preview-time").fill("1.5");
   await expect.poll(() => previewTimestamp).toBe(1.5);
-  await page.locator("#glitch").check();
+  await page.getByRole("button", {name: "Edit Horizontal glitch"}).click();
+  await page.getByRole("checkbox", {name: "Enable Horizontal glitch"}).check();
   const glitchTiming = page.locator(
     '.temporal-control[data-effect-id="legacy-horizontal-glitch"]',
   );
@@ -484,8 +485,10 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
   await page.getByRole("button", {name: "Jump to next scheduled glitch"}).click();
   await expect(page.locator("#video-preview-time")).toHaveValue("2");
   await page.setViewportSize({width: 390, height: 844});
-  await glitchTiming.scrollIntoViewIfNeeded();
-  await expect(glitchTiming).toBeInViewport();
+  await page.getByRole("button", {name: "Inspector"}).click();
+  const glitchBasicControls = glitchTiming.locator(".basic-effect-controls");
+  await glitchBasicControls.scrollIntoViewIfNeeded();
+  await expect(glitchBasicControls).toBeInViewport();
   const accessibility = await new AxeBuilder({page})
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();
@@ -494,7 +497,9 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
       ["serious", "critical"].includes(violation.impact),
     ),
   ).toEqual([]);
-  await page.locator("#scan_lines").check();
+  await page.getByRole("button", {name: "Effects"}).click();
+  await page.getByRole("checkbox", {name: "Enable Horizontal scan lines"}).check();
+  await page.getByRole("button", {name: "Render"}).click();
   await page.getByRole("button", {name: "Process full video"}).click();
   await expect(page.locator("#progress-indicator")).toBeVisible();
   await expect(page.locator("#video-progress-heading")).toContainText("2 jobs ahead");

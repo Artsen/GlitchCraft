@@ -49,8 +49,10 @@ chapters, attachments, multiple audio tracks, and hardware encoding are not
 preserved or implemented. Detailed delivery optimization remains the
 responsibility of Web Video Optimizer.
 
-Video mode now builds Recipe v2 from `/api/effects` registry metadata. Advanced
-timing disclosures appear only for enabled video effects and expose continuous,
+Video mode now builds Recipe v2 from `/api/effects` registry metadata. The effects rail
+separates enablement from selection. The selected inspector remains available for disabled
+effects and exposes Basic, Appearance, and Advanced controls. Advanced timing disclosures
+expose continuous,
 range, and sporadic modes, bounds, frequency, duration, cooldown, attack,
 release, curve, maximum intensity, and supported variation choices. Image mode
 continues to build Recipe v1.
@@ -62,6 +64,12 @@ active effects. Moving the timestamp never changes the root seed or schedule,
 and the previous valid still remains visible while its replacement loads.
 Manual events are supported by the API contract but do not yet have a full
 editor.
+
+The preview is now the visual center of the focused workspace. Empty, loading, ready, and
+recoverable error states keep the shell geometry stable. Timestamp and active-effect
+feedback remain adjacent to the media, and the previous valid frame is retained while a
+new frame loads or fails. Schedule inspection, pattern regeneration, audio choice,
+processing, cancellation, progress, and completed output are grouped in the render dock.
 # Basic video controls
 
 Enabled video effects show Basic Intensity, burst bounds, and a resolved summary before a

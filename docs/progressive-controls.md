@@ -48,6 +48,16 @@ therefore cannot alter an existing output. **Regenerate all effect patterns** ch
 root seed deliberately, refreshes schedule and still preview requests, and affects every
 stochastic effect without re-uploading or rendering a persistent output.
 
-The interface remains transitional Flask and dependency-free JavaScript. The final editable
-timeline, manual-event UI, presets, React workspace, stateful feedback, and codec
-datamoshing remain deferred.
+The Flask/Jinja and dependency-free JavaScript interface now presents these controls in a
+focused video workspace. The effect rail separates enablement from selection, and the
+inspector keeps every effect's Basic, Appearance, and Advanced state mounted while exposing
+only the selected effect. Selection and disclosure changes are local UI operations: they do
+not resolve controls, compile a schedule, upload media, request a preview, or render output.
+Disabled effects remain selectable so their preserved settings can be inspected.
+
+Metadata and resolver startup are intentionally independent. The shell renders before
+metadata, each effect reports its own resolver state and retry action, stale resolutions are
+aborted, and `Promise.allSettled` prevents one profile failure from blocking the other seven.
+An unresolved enabled effect cannot be submitted as a valid video recipe. The final editable
+timeline, manual-event UI, presets, React workspace, stateful feedback, and codec datamoshing
+remain deferred.

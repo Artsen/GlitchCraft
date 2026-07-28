@@ -10,14 +10,26 @@
 <body>
   <main class="workspace-shell">
     <header class="workspace-header">
-      <div>
-        <p class="eyebrow">Local visual-effects workspace</p>
-        <h1>GlitchCraft</h1>
-        <p class="workspace-summary">
-          Shape signal, noise, pixels, and color locally. Your media stays on this device.
-        </p>
+      <div class="product-lockup">
+        <img
+          class="product-mark"
+          src="{{ url_for('static', filename='glitchcraft-mark.svg') }}"
+          alt=""
+          aria-hidden="true"
+        >
+        <div>
+          <p class="eyebrow">Local visual-effects workspace</p>
+          <h1>GlitchCraft</h1>
+          <p class="workspace-summary">
+            Shape signal, noise, pixels, and color locally. Your media stays on this device.
+          </p>
+        </div>
       </div>
-      <span class="local-badge">Local processing</span>
+      <div class="workspace-context" aria-label="Workspace status">
+        <span id="workspace-source-status">No source selected</span>
+        <span id="workspace-mode-status">Image mode</span>
+        <span class="local-badge">Local processing</span>
+      </div>
     </header>
 
     <div id="image-notice" class="notice" role="status" aria-live="polite" hidden></div>
@@ -55,7 +67,7 @@
             accept=".png,.jpg,.jpeg,.bmp,.tif,.tiff"
             required
           >
-          <p class="field-help">Supported images: PNG, JPEG, BMP, and TIFF.</p>
+          <p id="file-support-help" class="field-help">Supported images: PNG, JPEG, BMP, and TIFF.</p>
         </div>
 
         <fieldset id="effect-controls" class="effects-fieldset">
@@ -170,6 +182,224 @@
           <button id="submit-media" type="submit" class="action action-primary">Upload image</button>
           <span id="upload-status" class="quiet-status" role="status" aria-live="polite"></span>
         </div>
+
+        <section
+          id="preview-section"
+          class="video-editor"
+          aria-labelledby="video-preview-heading"
+          data-mobile-view="preview"
+          hidden
+        >
+          <nav class="video-mobile-nav" aria-label="Workspace views">
+            <button type="button" data-editor-view="preview" aria-pressed="true">Preview</button>
+            <button type="button" data-editor-view="effects" aria-pressed="false">Effects</button>
+            <button type="button" data-editor-view="inspector" aria-pressed="false">Inspector</button>
+            <button type="button" data-editor-view="render" aria-pressed="false">Render</button>
+          </nav>
+
+          <div class="video-editor-grid">
+            <aside class="effects-rail editor-region" aria-labelledby="effects-rail-heading">
+              <div class="region-heading">
+                <div>
+                  <p class="step-label">Effects</p>
+                  <h2 id="effects-rail-heading">Treatment stack</h2>
+                </div>
+                <span id="enabled-effect-count" class="region-count">0 enabled</span>
+              </div>
+              <div
+                id="effect-metadata-state"
+                class="inline-state"
+                role="status"
+                aria-live="polite"
+              >
+                Loading effect controls…
+              </div>
+              <button
+                id="retry-effect-metadata"
+                type="button"
+                class="action action-quiet compact-action"
+                hidden
+              >
+                Retry effect controls
+              </button>
+              <ul id="effects-rail-list" class="effects-rail-list" aria-label="Available effects"></ul>
+            </aside>
+
+            <section class="preview-workspace editor-region" aria-labelledby="video-preview-heading">
+              <div class="region-heading preview-heading">
+                <div>
+                  <p class="step-label">Preview</p>
+                  <h2 id="video-preview-heading">Processed frame</h2>
+                </div>
+                <p id="video-source-metadata" class="source-metadata">Choose a video to begin.</p>
+              </div>
+              <div class="preview-toolbar">
+                <label for="video-preview-time">Timestamp</label>
+                <div class="preview-time-control">
+                  <input id="video-preview-time" type="number" min="0" step="0.1" value="0">
+                  <span>seconds</span>
+                </div>
+                <button
+                  id="jump-next-glitch"
+                  type="button"
+                  class="action action-quiet compact-action"
+                  aria-label="Jump to next scheduled glitch"
+                  disabled
+                >
+                  Jump to next glitch
+                </button>
+              </div>
+              <div
+                id="video-preview-stage"
+                class="image-stage video-preview-stage"
+                data-state="empty"
+                aria-busy="false"
+              >
+                <img id="preview-image" alt="Processed preview frame from the uploaded video">
+                <div id="preview-state" class="preview-state" role="status" aria-live="polite">
+                  <strong>No video loaded</strong>
+                  <span>Choose a local video above. The editor remains ready while it loads.</span>
+                </div>
+              </div>
+              <div class="preview-state-strip">
+                <span id="preview-active-state" class="quiet-status" role="status" aria-live="polite">
+                  Timing will appear after the source is ready.
+                </span>
+                <button
+                  id="retry-video-preview"
+                  type="button"
+                  class="action action-quiet compact-action"
+                  hidden
+                >
+                  Retry preview
+                </button>
+              </div>
+            </section>
+
+            <aside class="effect-inspector editor-region" aria-labelledby="effect-inspector-heading">
+              <div class="region-heading">
+                <div>
+                  <p class="step-label">Inspector</p>
+                  <h2 id="effect-inspector-heading">Effect controls</h2>
+                </div>
+                <span id="selected-effect-status" class="region-count">Loading</span>
+              </div>
+              <p id="effect-inspector-summary" class="inspector-summary">
+                Effect controls are loading independently.
+              </p>
+              <div id="effect-inspector-panels" class="effect-inspector-panels"></div>
+            </aside>
+          </div>
+
+          <section class="render-dock editor-region" aria-labelledby="render-dock-heading">
+            <div class="region-heading render-heading">
+              <div>
+                <p class="step-label">Render</p>
+                <h2 id="render-dock-heading">Schedule and output</h2>
+              </div>
+              <span id="render-status-badge" class="status-badge">Ready for a source</span>
+            </div>
+            <div class="render-dock-grid">
+              <section id="schedule-summary" class="schedule-summary" aria-labelledby="schedule-heading">
+                <h3 id="schedule-heading">Effect timing</h3>
+                <p id="schedule-status" class="source-metadata" role="status" aria-live="polite">
+                  Timing will compile after upload.
+                </p>
+                <div class="schedule-actions">
+                  <button
+                    id="regenerate-patterns"
+                    type="button"
+                    class="action action-transform compact-action"
+                    aria-label="Regenerate all effect patterns"
+                    aria-describedby="pattern-help"
+                  >
+                    Regenerate patterns
+                  </button>
+                </div>
+                <p id="pattern-help" class="field-help">
+                  Changes the recipe seed for every stochastic effect without uploading or rendering.
+                </p>
+                <p id="pattern-status" class="quiet-status" role="status" aria-live="polite"></p>
+                <details id="schedule-details">
+                  <summary>View scheduled events</summary>
+                  <ul id="schedule-events" class="schedule-events"></ul>
+                </details>
+              </section>
+              <section class="render-actions" aria-label="Render controls">
+                <label for="audio-mode">Audio</label>
+                <select id="audio-mode">
+                  <option value="preserve">Preserve source audio</option>
+                  <option value="remove">Remove audio</option>
+                </select>
+                <button id="process-full" type="button" class="action action-transform">
+                  Process full video
+                </button>
+                <button id="cancel-preview" type="button" class="action action-quiet">Clear source</button>
+              </section>
+            </div>
+
+            <section
+              id="progress-indicator"
+              class="progress-panel"
+              aria-labelledby="video-progress-heading"
+              hidden
+            >
+              <h2>Processing video</h2>
+              <p id="video-progress-heading" class="progress-primary">Waiting for render telemetry</p>
+              <p id="video-progress-metrics" class="progress-metrics"></p>
+              <label class="visually-hidden" for="progress-bar">Rendering progress</label>
+              <progress
+                id="progress-bar"
+                value="0"
+                max="100"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+                aria-valuetext="Waiting to begin"
+              ></progress>
+              <p id="video-progress-stage" class="progress-context">
+                The persistent job can recover after an application restart.
+              </p>
+              <button id="cancel-processing" type="button" class="action action-quiet" disabled>
+                Cancel processing
+              </button>
+              <details id="processing-details" class="processing-details">
+                <summary>Processing details</summary>
+                <div class="telemetry-details-grid">
+                  <section aria-labelledby="telemetry-source-heading">
+                    <h3 id="telemetry-source-heading">Source</h3>
+                    <dl id="telemetry-source"></dl>
+                  </section>
+                  <section aria-labelledby="telemetry-recipe-heading">
+                    <h3 id="telemetry-recipe-heading">Recipe</h3>
+                    <dl id="telemetry-recipe"></dl>
+                    <ol id="telemetry-effects"></ol>
+                  </section>
+                  <section aria-labelledby="telemetry-work-heading">
+                    <h3 id="telemetry-work-heading">Current work</h3>
+                    <dl id="telemetry-work"></dl>
+                  </section>
+                  <section aria-labelledby="telemetry-job-heading">
+                    <h3 id="telemetry-job-heading">Job and output</h3>
+                    <dl id="telemetry-job"></dl>
+                  </section>
+                </div>
+              </details>
+              <p id="video-progress-announcement" class="visually-hidden" aria-live="polite"></p>
+            </section>
+
+            <section id="video-result" class="result-panel" hidden>
+              <h2 id="video-result-heading">Processed video</h2>
+              <video id="processed-video" width="640" height="360" controls>
+                Your browser does not support the video element.
+              </video>
+              <div class="export-row">
+                <a id="download-link" href="#" class="action action-success" download>Download video</a>
+                <button id="process-again" type="button" class="action action-quiet">Process another</button>
+              </div>
+            </section>
+          </section>
+        </section>
       </form>
     </section>
 
@@ -215,125 +445,6 @@
       </div>
     </section>
 
-    <section id="preview-section" class="result-panel" aria-labelledby="video-preview-heading" hidden>
-      <div class="section-heading">
-        <div>
-          <p class="step-label">Video preview</p>
-          <h2 id="video-preview-heading">Review a processed frame</h2>
-        </div>
-        <p id="video-source-metadata" class="source-metadata"></p>
-      </div>
-      <div class="file-field">
-        <label for="video-preview-time">Preview time (seconds)</label>
-        <input id="video-preview-time" type="number" min="0" step="0.1" value="0">
-      </div>
-      <section id="schedule-summary" class="schedule-summary" aria-labelledby="schedule-heading">
-        <div class="section-heading">
-          <div>
-            <p class="step-label">Deterministic schedule</p>
-            <h3 id="schedule-heading">Effect timing</h3>
-          </div>
-          <p id="preview-active-state" class="quiet-status" role="status" aria-live="polite">
-            Timing will appear after the source is ready.
-          </p>
-        </div>
-        <p id="schedule-status" class="source-metadata" role="status" aria-live="polite"></p>
-        <div class="schedule-actions">
-          <button
-            id="jump-next-glitch"
-            type="button"
-            class="action action-quiet compact-action"
-            disabled
-          >
-            Jump to next scheduled glitch
-          </button>
-          <button
-            id="regenerate-patterns"
-            type="button"
-            class="action action-quiet compact-action"
-            aria-describedby="pattern-help"
-          >
-            Regenerate all effect patterns
-          </button>
-        </div>
-        <p id="pattern-help" class="field-help">
-          Changes the root recipe seed for every stochastic effect without uploading or rendering.
-        </p>
-        <p id="pattern-status" class="quiet-status" role="status" aria-live="polite"></p>
-        <details id="schedule-details">
-          <summary>View scheduled events</summary>
-          <ul id="schedule-events" class="schedule-events"></ul>
-        </details>
-      </section>
-      <div class="image-stage video-preview-stage">
-        <img id="preview-image" alt="Processed preview frame from the uploaded video">
-      </div>
-      <div class="export-row">
-        <label for="audio-mode">Audio</label>
-        <select id="audio-mode">
-          <option value="preserve">Preserve source audio</option>
-          <option value="remove">Remove audio</option>
-        </select>
-        <button id="process-full" type="button" class="action action-primary">Process full video</button>
-        <button id="cancel-preview" type="button" class="action action-quiet">Cancel</button>
-      </div>
-    </section>
-
-    <section id="video-result" class="result-panel" hidden>
-      <h2 id="video-result-heading">Processed video</h2>
-      <video id="processed-video" width="640" height="360" controls>
-        Your browser does not support the video element.
-      </video>
-      <div class="export-row">
-        <a id="download-link" href="#" class="action action-secondary" download>Download video</a>
-        <button id="process-again" type="button" class="action action-quiet">Process another</button>
-      </div>
-    </section>
-
-    <section id="progress-indicator" class="progress-panel" aria-labelledby="video-progress-heading" hidden>
-      <h2>Processing video</h2>
-      <p id="video-progress-heading" class="progress-primary">
-        Waiting for render telemetry
-      </p>
-      <p id="video-progress-metrics" class="progress-metrics"></p>
-      <label class="visually-hidden" for="progress-bar">Rendering progress</label>
-      <progress
-        id="progress-bar"
-        value="0"
-        max="100"
-        aria-valuemin="0"
-        aria-valuemax="100"
-        aria-valuenow="0"
-        aria-valuetext="Waiting to begin"
-      ></progress>
-      <p id="video-progress-stage" class="progress-context">
-        The persistent job can recover after an application restart.
-      </p>
-      <button id="cancel-processing" type="button" class="action action-quiet" disabled>Cancel processing</button>
-      <details id="processing-details" class="processing-details">
-        <summary>Processing details</summary>
-        <div class="telemetry-details-grid">
-          <section aria-labelledby="telemetry-source-heading">
-            <h3 id="telemetry-source-heading">Source</h3>
-            <dl id="telemetry-source"></dl>
-          </section>
-          <section aria-labelledby="telemetry-recipe-heading">
-            <h3 id="telemetry-recipe-heading">Recipe</h3>
-            <dl id="telemetry-recipe"></dl>
-            <ol id="telemetry-effects"></ol>
-          </section>
-          <section aria-labelledby="telemetry-work-heading">
-            <h3 id="telemetry-work-heading">Current work</h3>
-            <dl id="telemetry-work"></dl>
-          </section>
-          <section aria-labelledby="telemetry-job-heading">
-            <h3 id="telemetry-job-heading">Job and output</h3>
-            <dl id="telemetry-job"></dl>
-          </section>
-        </div>
-      </details>
-      <p id="video-progress-announcement" class="visually-hidden" aria-live="polite"></p>
-    </section>
   </main>
 </body>
 </html>

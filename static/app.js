@@ -52,6 +52,14 @@
     basicTimers: new Map(),
     applyingBasicResolution: false,
     lastSchedule: null,
+    selectedEffectId: null,
+    videoEnabledEffects: new Map(),
+    resolverStates: new Map(),
+    metadataState: "loading",
+    metadataRequestCount: 0,
+    resolverRequestCount: 0,
+    selectionCount: 0,
+    performanceMarks: {},
   };
 
   // Kept inspectable while this transitional interface remains in one script.
@@ -196,6 +204,9 @@
         const panel = temporalPanel(effect.id);
         return {
           ...effect,
+          enabled: imageState.videoEnabledEffects.has(effect.id)
+            ? imageState.videoEnabledEffects.get(effect.id)
+            : effect.enabled,
           intensity: temporalNumber(panel, "intensity"),
           timing: buildEffectTiming(effect.id),
           envelope: {
@@ -262,6 +273,199 @@
     return input;
   }
 
+  function intensityCategory(value) {
+    const numeric = Number(value);
+    if (numeric <= 20) {
+      return "Subtle";
+    }
+    if (numeric <= 45) {
+      return "Light";
+    }
+    if (numeric <= 70) {
+      return "Moderate";
+    }
+    if (numeric <= 90) {
+      return "Strong";
+    }
+    return "Maximum";
+  }
+
+  function updateIntensityPresentation(input) {
+    const minimum = Number(input.min || 0);
+    const maximum = Number(input.max || 100);
+    const value = Math.min(maximum, Math.max(minimum, Number(input.value)));
+    input.value = String(value);
+    const percentage = maximum === minimum ? 0 : ((value - minimum) / (maximum - minimum)) * 100;
+    input.style.setProperty("--range-progress", `${percentage}%`);
+    input.setAttribute("aria-valuetext", `${value}, ${intensityCategory(value)} intensity`);
+  }
+
+  function effectEnabled(effectId) {
+    if (imageState.videoEnabledEffects.has(effectId)) {
+      return imageState.videoEnabledEffects.get(effectId);
+    }
+    return buildRecipeV1().effects.find((effect) => effect.id === effectId)?.enabled ?? false;
+  }
+
+  function nativeEffectCheckbox(effectId) {
+    const names = {
+      "legacy-horizontal-glitch": "glitch",
+      "legacy-distortion": "distortion",
+      "legacy-color-bleed": "color_bleed",
+      "legacy-scan-lines": "scan_lines",
+      "legacy-static": "static",
+      "legacy-flicker": "flicker",
+    };
+    return names[effectId] ? form.elements[names[effectId]] : null;
+  }
+
+  function updateEnabledEffectCount() {
+    const count = [...imageState.videoEnabledEffects.values()].filter(Boolean).length;
+    document.querySelector("#enabled-effect-count").textContent =
+      `${count} enabled`;
+  }
+
+  function updateRailItem(effectId) {
+    const item = document.querySelector(
+      `.effect-rail-item[data-effect-id="${CSS.escape(effectId)}"]`,
+    );
+    const panel = temporalPanel(effectId);
+    if (!item || !panel) {
+      return;
+    }
+    const enabledState = effectEnabled(effectId);
+    item.querySelector('[data-effect-enable]').checked = enabledState;
+    item.dataset.enabled = String(enabledState);
+    const card = document.querySelector(
+      `.control-card[data-effect-id="${CSS.escape(effectId)}"]`,
+    );
+    card?.setAttribute("aria-disabled", String(!enabledState));
+    const summary = panel.querySelector("[data-basic-summary]")?.textContent;
+    if (summary) {
+      item.querySelector("[data-effect-summary]").textContent = summary;
+    }
+    item.querySelector("[data-custom-status]").textContent =
+      panel.dataset.configurationOwnership === "custom" ? "Custom" : "";
+    if (imageState.selectedEffectId === effectId) {
+      document.querySelector("#selected-effect-status").textContent =
+        enabledState ? "Enabled" : "Disabled";
+    }
+    updateEnabledEffectCount();
+  }
+
+  function selectEffect(effectId, {focus = false} = {}) {
+    const startedAt = performance.now();
+    if (!document.querySelector(`.control-card[data-effect-id="${CSS.escape(effectId)}"]`)) {
+      return;
+    }
+    imageState.selectedEffectId = effectId;
+    imageState.selectionCount += 1;
+    for (const card of document.querySelectorAll(".control-card[data-effect-id]")) {
+      const selected = card.dataset.effectId === effectId;
+      card.hidden = !selected;
+      card.inert = !selected;
+    }
+    for (const item of document.querySelectorAll(".effect-rail-item")) {
+      const selected = item.dataset.effectId === effectId;
+      item.dataset.selected = String(selected);
+      const button = item.querySelector("[data-effect-select]");
+      if (selected) {
+        button.setAttribute("aria-current", "true");
+      } else {
+        button.removeAttribute("aria-current");
+      }
+    }
+    const metadata = imageState.effectMetadata.get(temporalPanel(effectId)?.dataset.effectType);
+    document.querySelector("#effect-inspector-heading").textContent =
+      metadata?.name || effectNames[temporalPanel(effectId)?.dataset.effectType] || "Effect controls";
+    document.querySelector("#effect-inspector-summary").textContent =
+      metadata?.basicControls?.intensityHelperText || "Adjust appearance and timing for this effect.";
+    updateRailItem(effectId);
+    if (focus) {
+      document.querySelector(
+        `.effect-rail-item[data-effect-id="${CSS.escape(effectId)}"] [data-effect-select]`,
+      )?.focus();
+    }
+    imageState.performanceMarks.effectSelectionMs = performance.now() - startedAt;
+  }
+
+  function setVideoEffectEnabled(effectId, nextEnabled) {
+    imageState.videoEnabledEffects.set(effectId, nextEnabled);
+    const native = nativeEffectCheckbox(effectId);
+    if (native && native.checked !== nextEnabled) {
+      native.checked = nextEnabled;
+      native.dispatchEvent(new Event("change", {bubbles: true}));
+    } else {
+      scheduleTemporalRefresh();
+    }
+    updateRailItem(effectId);
+  }
+
+  function createRailItem(card, metadata) {
+    const effectId = card.dataset.effectId;
+    if (document.querySelector(`.effect-rail-item[data-effect-id="${CSS.escape(effectId)}"]`)) {
+      return;
+    }
+    const item = document.createElement("li");
+    item.className = "effect-rail-item";
+    item.dataset.effectId = effectId;
+    item.dataset.selected = "false";
+    const enableLabel = document.createElement("label");
+    enableLabel.className = "effect-enable";
+    const enable = document.createElement("input");
+    enable.type = "checkbox";
+    enable.dataset.effectEnable = "";
+    enable.checked = effectEnabled(effectId);
+    enable.setAttribute("aria-label", `Enable ${metadata.name}`);
+    enable.addEventListener("change", () => setVideoEffectEnabled(effectId, enable.checked));
+    enableLabel.append(enable);
+    const select = document.createElement("button");
+    select.type = "button";
+    select.className = "effect-select";
+    select.dataset.effectSelect = "";
+    select.innerHTML =
+      `<strong></strong><span data-effect-summary>Resolving defaults…</span>` +
+      `<span data-custom-status></span>`;
+    select.querySelector("strong").textContent = metadata.name;
+    select.setAttribute("aria-label", `Edit ${metadata.name}`);
+    select.addEventListener("click", () => selectEffect(effectId));
+    item.append(enableLabel, select);
+    document.querySelector("#effects-rail-list").append(item);
+  }
+
+  function setResolverState(effectId, state, message = "") {
+    imageState.resolverStates.set(effectId, state);
+    const panel = temporalPanel(effectId);
+    if (!panel) {
+      return;
+    }
+    panel.dataset.resolverState = state;
+    const validation = panel.querySelector("[data-basic-validation]");
+    const retry = panel.querySelector("[data-retry-resolver]");
+    if (state === "loading") {
+      validation.textContent = "Resolving deterministic defaults…";
+      retry.hidden = true;
+    } else if (state === "error") {
+      validation.textContent = message || "Basic controls could not be resolved.";
+      retry.hidden = false;
+    } else {
+      if (validation.textContent === "Resolving deterministic defaults…") {
+        validation.textContent = "";
+      }
+      retry.hidden = true;
+    }
+    updateRailItem(effectId);
+  }
+
+  function videoRecipeReady() {
+    return (
+      imageState.metadataState === "ready" &&
+      [...imageState.videoEnabledEffects.entries()]
+        .filter(([, enabledState]) => enabledState)
+        .every(([effectId]) => imageState.resolverStates.get(effectId) === "ready")
+    );
+  }
+
   function setBasicOwnership(panel, ownership, message = "") {
     panel.dataset.configurationOwnership = ownership;
     const status = panel.querySelector("[data-basic-status]");
@@ -270,6 +474,7 @@
       message ||
       (ownership === "custom" ? "Advanced timing is customized." : "Using Basic-derived settings.");
     reset.hidden = ownership !== "custom";
+    updateRailItem(panel.dataset.effectId);
   }
 
   function applyResolvedSettings(panel, resolved) {
@@ -320,6 +525,10 @@
   async function resolveBasicSettings(effectId, {announce = false} = {}) {
     const panel = temporalPanel(effectId);
     const metadata = imageState.effectMetadata.get(panel.dataset.effectType);
+    if (!metadata) {
+      setResolverState(effectId, "error", "Effect metadata is unavailable.");
+      return false;
+    }
     const minimum = Number(panel.querySelector('[data-basic-role="minimum-duration"]').value);
     const maximum = Number(panel.querySelector('[data-basic-role="maximum-duration"]').value);
     const validation = panel.querySelector("[data-basic-validation]");
@@ -331,6 +540,8 @@
     imageState.basicControllers.get(effectId)?.abort();
     const controller = new AbortController();
     imageState.basicControllers.set(effectId, controller);
+    imageState.resolverRequestCount += 1;
+    setResolverState(effectId, "loading");
     const payload = {
       contractVersion: 1,
       effectType: metadata.type,
@@ -365,11 +576,13 @@
         "basic",
         announce ? "Basic controls replaced the previous custom settings." : "",
       );
+      setResolverState(effectId, "ready");
+      updateRailItem(effectId);
       updateTemporalVisibility();
       return true;
     } catch (error) {
       if (error.name !== "AbortError") {
-        validation.textContent = error.message;
+        setResolverState(effectId, "error", error.message);
       }
       return false;
     } finally {
@@ -406,6 +619,15 @@
 
   function installTimingPanel(card, metadata) {
     const effectId = card.dataset.effectId;
+    if (card.querySelector(".temporal-control")) {
+      return;
+    }
+    if (!imageState.videoEnabledEffects.has(effectId)) {
+      imageState.videoEnabledEffects.set(
+        effectId,
+        buildRecipeV1().effects.find((effect) => effect.id === effectId)?.enabled ?? false,
+      );
+    }
     const defaults = metadata.naturalVideoDefaults;
     const timing = defaults.timing;
     const envelope = defaults.envelope;
@@ -438,6 +660,8 @@
       "aria-describedby",
       `basic-${effectId}-helper basic-${effectId}-status`,
     );
+    intensityRange.classList.add("effect-intensity-slider");
+    updateIntensityPresentation(intensityRange);
     basicField(basicGrid, effectId, "Intensity value", "intensity-number", {
       min: metadata.basicControls.intensityRange.minimum,
       max: metadata.basicControls.intensityRange.maximum,
@@ -503,6 +727,13 @@
         scheduleTemporalRefresh();
       }
     });
+    const retryResolver = document.createElement("button");
+    retryResolver.type = "button";
+    retryResolver.className = "action action-quiet compact-action";
+    retryResolver.dataset.retryResolver = "";
+    retryResolver.textContent = "Retry this effect";
+    retryResolver.hidden = true;
+    retryResolver.addEventListener("click", () => resolveBasicSettings(effectId, {announce: true}));
     basic.append(
       basicLegend,
       basicGrid,
@@ -512,7 +743,13 @@
       validation,
       ownership,
       reset,
+      retryResolver,
     );
+    const appearance = document.createElement("section");
+    appearance.className = "appearance-effect-controls";
+    const appearanceHeading = document.createElement("h3");
+    appearanceHeading.textContent = "Appearance";
+    appearance.append(appearanceHeading, ...card.childNodes);
     const details = document.createElement("details");
     details.className = "advanced-effect-controls";
     const summary = document.createElement("summary");
@@ -663,29 +900,81 @@
     fieldset.append(seed);
     details.append(summary, fieldset);
     container.append(basic, details);
-    card.append(container);
+    card.replaceChildren(container, appearance);
+    document.querySelector("#effect-inspector-panels").append(card);
+    createRailItem(card, metadata);
+    if (!imageState.selectedEffectId && effectEnabled(effectId)) {
+      selectEffect(effectId);
+    } else if (imageState.selectedEffectId) {
+      selectEffect(imageState.selectedEffectId);
+    }
+  }
+
+  function organizeEffectCards() {
+    const target =
+      currentMode() === "video"
+        ? document.querySelector("#effect-inspector-panels")
+        : document.querySelector("#effect-controls .control-grid");
+    for (const card of document.querySelectorAll(".control-card[data-effect-id]")) {
+      target.append(card);
+      if (currentMode() === "image") {
+        card.hidden = false;
+        card.inert = false;
+      }
+    }
+    if (currentMode() === "video" && imageState.selectedEffectId) {
+      selectEffect(imageState.selectedEffectId);
+    }
   }
 
   async function loadEffectMetadata() {
-    const response = await fetch("/api/effects");
-    if (!response.ok) {
-      throw new Error("Effect timing metadata could not be loaded.");
-    }
-    const payload = await response.json();
-    imageState.sporadicDefaults = payload.sporadicControlDefaults;
-    const resolutions = [];
-    for (const metadata of payload.effects) {
-      imageState.effectMetadata.set(metadata.type, metadata);
-      const card = document.querySelector(
-        `.control-card[data-effect-type="${CSS.escape(metadata.type)}"]`,
-      );
-      if (card) {
-        installTimingPanel(card, metadata);
-        resolutions.push(resolveBasicSettings(card.dataset.effectId));
+    const state = document.querySelector("#effect-metadata-state");
+    const retry = document.querySelector("#retry-effect-metadata");
+    imageState.metadataState = "loading";
+    imageState.metadataRequestCount += 1;
+    state.dataset.state = "loading";
+    state.textContent = "Loading effect controls…";
+    retry.hidden = true;
+    const startedAt = performance.now();
+    try {
+      const response = await fetch("/api/effects");
+      if (!response.ok) {
+        throw new Error("Effect timing metadata could not be loaded.");
       }
+      const payload = await response.json();
+      imageState.sporadicDefaults = payload.sporadicControlDefaults;
+      const resolutions = payload.effects.map(async (metadata) => {
+        imageState.effectMetadata.set(metadata.type, metadata);
+        const card = document.querySelector(
+          `.control-card[data-effect-type="${CSS.escape(metadata.type)}"]`,
+        );
+        if (!card) {
+          return;
+        }
+        installTimingPanel(card, metadata);
+        const resolved = await resolveBasicSettings(card.dataset.effectId);
+        if (!resolved) {
+          throw new Error(`${metadata.name} defaults did not resolve.`);
+        }
+      });
+      imageState.metadataState = "ready";
+      imageState.performanceMarks.metadataToFirstInspectorMs = performance.now() - startedAt;
+      const results = await Promise.allSettled(resolutions);
+      const failed = results.filter((result) => result.status === "rejected").length;
+      state.dataset.state = failed ? "warning" : "ready";
+      state.textContent = failed
+        ? `${payload.effects.length - failed} effects ready; ${failed} need attention.`
+        : `${payload.effects.length} effects ready`;
+      updateTemporalVisibility();
+      organizeEffectCards();
+      return results;
+    } catch (error) {
+      imageState.metadataState = "error";
+      state.dataset.state = "error";
+      state.textContent = `${error.message} The current preview is preserved.`;
+      retry.hidden = false;
+      throw error;
     }
-    await Promise.all(resolutions);
-    updateTemporalVisibility();
   }
 
   function updateTemporalVisibility() {
@@ -695,7 +984,8 @@
       if (!panel) {
         continue;
       }
-      panel.hidden = currentMode() !== "video" || !effect.enabled;
+      panel.hidden = false;
+      panel.dataset.effectEnabled = String(effectEnabled(effect.id));
       const mode = panel.querySelector('[data-temporal-role="mode"]').value;
       const sporadic = panel.querySelector('[data-timing-group="sporadic"]');
       sporadic.hidden = mode !== "sporadic";
@@ -930,12 +1220,22 @@
 
   function updateMode() {
     const imageMode = currentMode() === "image";
+    document.body.dataset.mode = imageMode ? "image" : "video";
     submitButton.textContent = imageMode ? "Upload image" : "Create video preview";
     fileInput.accept = imageMode
       ? ".png,.jpg,.jpeg,.bmp,.tif,.tiff"
       : ".mp4,.avi,.mov,.mkv";
+    document.querySelector("#workspace-mode-status").textContent =
+      imageMode ? "Image mode" : "Video mode";
+    document.querySelector("#file-support-help").textContent = imageMode
+      ? "Supported images: PNG, JPEG, BMP, and TIFF."
+      : "Supported videos: MP4, AVI, MOV, and MKV.";
+    document.querySelector("#preview-section").hidden = imageMode;
     if (imageState.sourceId) {
       imageWorkspace.hidden = !imageMode;
+    }
+    if (imageState.effectMetadata.size) {
+      organizeEffectCards();
     }
     updateTemporalVisibility();
   }
@@ -947,10 +1247,28 @@
       `${form.elements.pixel_size.value} px`;
   }
 
+  function setPreviewStageState(state, heading, detail) {
+    const stage = document.querySelector("#video-preview-stage");
+    const message = document.querySelector("#preview-state");
+    stage.dataset.state = state;
+    stage.setAttribute("aria-busy", String(state === "loading"));
+    message.querySelector("strong").textContent = heading;
+    message.querySelector("span").textContent = detail;
+    document.querySelector("#retry-video-preview").hidden = state !== "error";
+  }
+
   async function submitVideoPreview() {
     const file = fileInput.files[0];
     if (!file) {
       setNotice("Choose a video before continuing.", "error");
+      return;
+    }
+    if (!videoRecipeReady()) {
+      setNotice(
+        "Enabled effects must finish loading successfully before a video preview can be created.",
+        "error",
+      );
+      document.querySelector("#effect-metadata-state").focus?.();
       return;
     }
     submitButton.disabled = true;
@@ -958,7 +1276,11 @@
     const body = new FormData();
     body.append("video", file);
     try {
-      await imageState.effectMetadataPromise;
+      setPreviewStageState(
+        "loading",
+        "Inspecting video",
+        "The previous preview remains visible until the new frame is ready.",
+      );
       const response = await fetch("/api/video-sources", {method: "POST", body});
       if (!response.ok) {
         throw new Error(await errorMessage(response, "The video could not be uploaded."));
@@ -977,8 +1299,9 @@
       const timeInput = document.querySelector("#video-preview-time");
       timeInput.max = String(Math.max(0, source.durationSeconds - 0.001));
       document.querySelector("#preview-section").hidden = false;
-      await requestEffectSchedule();
-      await requestVideoPreview();
+      document.querySelector("#workspace-source-status").textContent = source.originalName;
+      document.querySelector("#render-status-badge").textContent = "Ready to render";
+      await Promise.allSettled([requestEffectSchedule(), requestVideoPreview()]);
       setNotice("");
     } catch (error) {
       setNotice(error.message, "error");
@@ -997,6 +1320,11 @@
     const controller = new AbortController();
     const revision = ++imageState.videoPreviewRevision;
     imageState.videoPreviewController = controller;
+    setPreviewStageState(
+      "loading",
+      "Updating preview",
+      "The previous frame stays visible while this timestamp is processed.",
+    );
     try {
       const response = await fetch(
         `/api/video-sources/${encodeURIComponent(source.sourceId)}/preview`,
@@ -1020,6 +1348,7 @@
       releaseVideoPreview();
       imageState.videoPreviewUrl = URL.createObjectURL(blob);
       document.querySelector("#preview-image").src = imageState.videoPreviewUrl;
+      setPreviewStageState("ready", "Preview ready", "Processed frame is current.");
       const activeCount = Number(response.headers.get("X-GlitchCraft-Active-Effect-Count") || 0);
       const activeIds = (response.headers.get("X-GlitchCraft-Active-Effect-Ids") || "")
         .split(",")
@@ -1032,6 +1361,11 @@
     } catch (error) {
       if (error.name !== "AbortError" && revision === imageState.videoPreviewRevision) {
         setNotice(error.message, "error");
+        setPreviewStageState(
+          "error",
+          "Preview could not be updated",
+          `${error.message} The previous frame is still available.`,
+        );
       }
     } finally {
       if (imageState.videoPreviewController === controller) {
@@ -1468,6 +1802,10 @@
     if (!imageState.videoSource) {
       return;
     }
+    if (!videoRecipeReady()) {
+      setNotice("Resolve every enabled effect before processing the full video.", "error");
+      return;
+    }
     const processButton = document.querySelector("#process-full");
     const cancelButton = document.querySelector("#cancel-processing");
     stopVideoPolling();
@@ -1495,6 +1833,9 @@
       const job = await response.json();
       imageState.videoJobId = job.jobId;
       progressPanel.hidden = false;
+      const renderStatus = document.querySelector("#render-status-badge");
+      renderStatus.dataset.state = "running";
+      renderStatus.textContent = "Rendering";
       progressBar.value = 0;
       if (!document.querySelector("#video-result").hidden) {
         document.querySelector("#video-result-heading").textContent = "Previous processed video";
@@ -1504,6 +1845,9 @@
       processButton.disabled = false;
       cancelButton.disabled = true;
       setNotice(error.message, "error");
+      const renderStatus = document.querySelector("#render-status-badge");
+      renderStatus.dataset.state = "error";
+      renderStatus.textContent = "Render failed";
     }
   }
 
@@ -1538,6 +1882,9 @@
         document.querySelector("#download-link").href = `${job.outputUrl}/download`;
         document.querySelector("#video-result-heading").textContent = "Processed video";
         document.querySelector("#video-result").hidden = false;
+        const renderStatus = document.querySelector("#render-status-badge");
+        renderStatus.dataset.state = "complete";
+        renderStatus.textContent = "Completed";
         return;
       }
       if (job.state === "failed" || job.state === "canceled") {
@@ -1545,6 +1892,9 @@
         document.querySelector("#process-full").disabled = false;
         document.querySelector("#cancel-processing").disabled = true;
         imageState.videoCancelPending = false;
+        const renderStatus = document.querySelector("#render-status-badge");
+        renderStatus.dataset.state = job.state === "failed" ? "error" : "ready";
+        renderStatus.textContent = job.state === "failed" ? "Render failed" : "Canceled";
         if (job.state === "failed") {
           setNotice(job.error?.message || "Video processing failed.", "error");
         }
@@ -1589,10 +1939,17 @@
     if (basicRole) {
       const panel = event.target.closest(".temporal-control");
       if (basicRole === "intensity") {
-        panel.querySelector('[data-basic-role="intensity-number"]').value =
-          event.target.value;
+        updateIntensityPresentation(event.target);
+        panel.querySelector('[data-basic-role="intensity-number"]').value = event.target.value;
       } else if (basicRole === "intensity-number") {
-        panel.querySelector('[data-basic-role="intensity"]').value = event.target.value;
+        const range = panel.querySelector('[data-basic-role="intensity"]');
+        const clamped = Math.min(
+          Number(range.max),
+          Math.max(Number(range.min), Number(event.target.value || range.min)),
+        );
+        event.target.value = String(clamped);
+        range.value = String(clamped);
+        updateIntensityPresentation(range);
       }
       scheduleBasicResolution(panel.dataset.effectId);
     } else if (
@@ -1602,7 +1959,7 @@
       const panel = event.target.closest(".temporal-control");
       markAdvancedCustom(panel);
       scheduleTemporalRefresh();
-    } else if (event.target.closest("#effect-controls")) {
+    } else if (event.target.closest(".control-card")) {
       scheduleTemporalRefresh();
     }
   });
@@ -1618,7 +1975,15 @@
       const panel = event.target.closest(".temporal-control");
       markAdvancedCustom(panel);
       scheduleTemporalRefresh();
-    } else if (event.target.closest("#effect-controls")) {
+    } else if (event.target.closest(".control-card")) {
+      const card = event.target.closest(".control-card");
+      if (
+        currentMode() === "video" &&
+        event.target.matches('.appearance-effect-controls input[type="checkbox"]')
+      ) {
+        imageState.videoEnabledEffects.set(card.dataset.effectId, event.target.checked);
+        updateRailItem(card.dataset.effectId);
+      }
       scheduleTemporalRefresh();
     }
   });
@@ -1631,7 +1996,7 @@
   toggleSubControls("flicker", "#flicker-params");
   imageState.effectMetadataPromise = loadEffectMetadata().catch((error) => {
     setNotice(error.message, "error");
-    throw error;
+    return [];
   });
   updateRangeOutputs();
   updateMode();
@@ -1642,6 +2007,22 @@
   document.querySelector("#video-preview-time").addEventListener("input", schedulePreview);
   document.querySelector("#jump-next-glitch").addEventListener("click", nextScheduledEvent);
   document.querySelector("#regenerate-patterns").addEventListener("click", regeneratePatterns);
+  document.querySelector("#retry-effect-metadata").addEventListener("click", () => {
+    imageState.effectMetadataPromise = loadEffectMetadata().catch((error) => {
+      setNotice(error.message, "error");
+      return [];
+    });
+  });
+  document.querySelector("#retry-video-preview").addEventListener("click", requestVideoPreview);
+  for (const button of document.querySelectorAll("[data-editor-view]")) {
+    button.addEventListener("click", () => {
+      const view = button.dataset.editorView;
+      document.querySelector("#preview-section").dataset.mobileView = view;
+      for (const peer of document.querySelectorAll("[data-editor-view]")) {
+        peer.setAttribute("aria-pressed", String(peer === button));
+      }
+    });
+  }
   document.querySelector("#cancel-processing").addEventListener("click", async () => {
     if (imageState.videoJobId && !imageState.videoCancelPending) {
       imageState.videoCancelPending = true;
@@ -1666,7 +2047,6 @@
     }
   });
   document.querySelector("#cancel-preview").addEventListener("click", () => {
-    document.querySelector("#preview-section").hidden = true;
     stopVideoPolling();
     releaseVideoPreview();
     imageState.videoPollRevision += 1;
@@ -1674,6 +2054,15 @@
     imageState.videoSource = null;
     imageState.lastSchedule = null;
     document.querySelector("#jump-next-glitch").disabled = true;
+    document.querySelector("#preview-image").removeAttribute("src");
+    document.querySelector("#video-source-metadata").textContent = "Choose a video to begin.";
+    document.querySelector("#workspace-source-status").textContent = "No source selected";
+    document.querySelector("#render-status-badge").textContent = "Ready for a source";
+    setPreviewStageState(
+      "empty",
+      "No video loaded",
+      "Choose a local video above. The editor remains ready while it loads.",
+    );
     fileInput.value = "";
     fileInput.focus();
   });
@@ -1681,10 +2070,20 @@
     stopVideoPolling();
     releaseVideoPreview();
     document.querySelector("#video-result").hidden = true;
-    document.querySelector("#preview-section").hidden = true;
     fileInput.value = "";
     fileInput.focus();
   });
+  imageState.performanceMarks.shellRenderMs = performance.now();
+  window.__glitchcraftReview = {
+    reloadEffectMetadata: () => loadEffectMetadata(),
+    selectEffect: (effectId) => selectEffect(effectId),
+    metrics: () => ({
+      metadataRequests: imageState.metadataRequestCount,
+      resolverRequests: imageState.resolverRequestCount,
+      selections: imageState.selectionCount,
+      ...imageState.performanceMarks,
+    }),
+  };
   window.addEventListener("pagehide", () => {
     stopVideoPolling();
     releaseVideoPreview();
