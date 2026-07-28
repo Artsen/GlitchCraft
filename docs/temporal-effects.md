@@ -119,7 +119,8 @@ stale responses. The previous valid still preview stays visible while updating.
 Image mode stays Recipe v1.
 
 This remains a transitional Flask/JavaScript interface. It has no draggable
-timeline or complete manual-event editor, and preview remains a still frame.
+timeline or complete manual-event editor. Still preview remains the default;
+explicit bounded motion preview adds a short runtime-only review interval.
 Future React timeline work can consume the schedule endpoint without changing
 the recipe or compiler.
 
@@ -135,3 +136,13 @@ The Basic control resolver selects existing continuous or sporadic timing, envel
 variation contracts without changing compilation. Exact schedules remain authoritative and
 unchanged for identical canonical Recipe v2 fields and seeds. Basic burst bounds are exact
 frames; the existing isolated RNG namespace selects deterministic event durations.
+
+# Motion-preview equivalence
+
+Motion-preview clips extend one-frame equivalence to a bounded source interval.
+The window does not create a local timeline: Recipe v2 compiles once using full
+source duration and total frames, and every operation receives the absolute
+decoded source-frame index. Effects run at source resolution before the result
+is downscaled and capped for delivery. Starting in the middle of a burst
+therefore preserves event identity, envelope position, and variation values.
+Recipe v1 also retains its absolute seeded frame behavior.

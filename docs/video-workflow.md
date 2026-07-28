@@ -78,3 +78,16 @@ Regenerating changes the shared root seed, not the source or effect fields. Sche
 still-preview requests remain abortable and revision guarded; the previous valid preview
 and schedule remain visible while replacements arrive. Jump-to-next uses inspected events
 and does not change the seed or schedule.
+
+# Still and motion preview
+
+The media card has explicit Still and Motion roles. Still remains the default
+and retains the existing debounced single-frame workflow. Motion uses a bounded
+before/after window and starts only when the user selects Preview motion or
+Update motion. It submits a strict runtime-only clip request, polls redacted
+status, and plays the ready silent MP4 directly.
+
+Recipe, timestamp, window, seed, and source changes mark the clip stale without
+implicit processing; the previous ready clip remains available. See
+[motion-preview-clips.md](motion-preview-clips.md) for frame conversion,
+seeking, output, cache, and lifecycle contracts.

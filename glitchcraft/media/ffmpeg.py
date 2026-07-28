@@ -203,6 +203,109 @@ def finalize_video(
             output_path.unlink(missing_ok=True)
 
 
+def finalize_motion_preview(
+    intermediate_path: Path,
+    output_path: Path,
+    *,
+    output_frame_rate: str,
+    cancellation_check: Callable[[], bool],
+    progress_hook: Callable[[FinalizationProgressSnapshot], None] | None = None,
+) -> None:
+    """Create a muted, bounded-rate H.264/yuv420p fast-start preview."""
+
+    command = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(intermediate_path),
+        "-vf",
+        f"fps={output_frame_rate}",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-crf",
+        "25",
+        "-preset",
+        "veryfast",
+        "-an",
+        "-movflags",
+        "+faststart",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        str(output_path),
+    ]
+    try:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+    except OSError as exc:
+        raise ExternalToolError("FFmpeg could not be started.") from exc
+    updates: Queue[FinalizationProgressSnapshot] = Queue(maxsize=32)
+    diagnostics: list[str] = []
+    readers: list[Thread] = []
+    if process.stdout is not None:
+        readers.append(
+            Thread(
+                target=_read_progress,
+                args=(process.stdout, updates),
+                name="glitchcraft-motion-preview-progress",
+                daemon=True,
+            )
+        )
+    if process.stderr is not None:
+        readers.append(
+            Thread(
+                target=_drain_diagnostics,
+                args=(process.stderr, diagnostics),
+                name="glitchcraft-motion-preview-diagnostics",
+                daemon=True,
+            )
+        )
+    for reader in readers:
+        reader.start()
+    try:
+        while process.poll() is None:
+            while True:
+                try:
+                    snapshot = updates.get_nowait()
+                except Empty:
+                    break
+                if progress_hook is not None:
+                    progress_hook(snapshot)
+            if cancellation_check():
+                process.terminate()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                raise ProcessingCanceled("Motion preview finalization was canceled.")
+            time.sleep(0.05)
+        for reader in readers:
+            reader.join(timeout=1)
+        while True:
+            try:
+                snapshot = updates.get_nowait()
+            except Empty:
+                break
+            if progress_hook is not None:
+                progress_hook(snapshot)
+        if process.returncode:
+            raise ExternalToolError("Motion preview finalization failed.")
+    finally:
+        if process.poll() is None:
+            process.kill()
+        if process.returncode:
+            output_path.unlink(missing_ok=True)
+
+
 def reencode_for_browser(input_path: Path) -> None:
     temporary_path = input_path.with_name(f"{input_path.stem}_h264.mp4")
     command = [

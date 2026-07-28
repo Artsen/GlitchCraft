@@ -30,9 +30,10 @@ scaling, and coherent named variation to those existing effects. The compiled
 schedule API is a stable base for a future React timeline.
 
 Stateful temporal feedback, optical flow, frame reordering, codec datamosh,
-signal modeling, new effect algorithms, draggable keyframes, and preview clips
-remain intentionally deferred. Temporal modulation changes independent decoded
-frames and does not use prior-frame state.
+signal modeling, new effect algorithms, draggable keyframes, audio previews,
+and persistent preview history remain intentionally deferred. Temporal
+modulation changes independent decoded frames and does not use prior-frame
+state.
 
 A future orchestration dashboard may discover and check GlitchCraft, ColorCraft,
 and Web Video Optimizer through related contracts. It is not implemented here
@@ -45,3 +46,13 @@ contracts. It is a focused control-resolution layer presented through an effects
 media-first preview, selected-effect inspector, and render dock in the current Flask and
 JavaScript workspace. A full timeline, draggable events, manual-event UI, presets, React,
 stateful temporal feedback, optical flow, and codec datamoshing remain future work.
+
+# Motion-preview milestone
+
+Version 0.4.0 adds explicit, short motion-preview clips as a bounded review tool.
+They are silent runtime artifacts, not saved outputs, and retain the last valid
+clip while settings become stale or an update fails. Stateful temporal
+feedback, optical flow, frame reordering, codec datamosh, signal modeling, new
+effect algorithms, draggable keyframes, persistent preview history, audio
+preview, arbitrary preview export, and shared global resource scheduling remain
+deferred.

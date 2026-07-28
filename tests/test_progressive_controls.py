@@ -324,7 +324,7 @@ def test_effect_and_runtime_metadata_expose_progressive_contract(client) -> None
     assert all(effect["basicControls"]["profileVersion"] == 1 for effect in payload["effects"])
 
     metadata = client.get("/metadata").json
-    assert metadata["version"] == "0.3.1"
+    assert metadata["version"] == "0.4.0"
     assert metadata["supportedRecipeSchemaVersions"] == [1, 2]
     assert metadata["storageSchemaVersion"] == 2
     assert metadata["videoJobSchemaVersion"] == 2

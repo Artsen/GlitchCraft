@@ -70,3 +70,13 @@ migrated or rewritten. Recipe v2 jobs and outputs retain timing, envelope,
 intensity, and variation configuration, but not compiled events or runtime RNG
 state. Schedule compilation after restart is deterministic and does not add
 per-frame persistence.
+
+# Runtime-only preview storage
+
+Motion-preview clips are not manifest storage. Their identifiers, states, cache
+keys, telemetry, and media exist only in the owning process under
+`temporary/motion-preview-clips`. Startup clears abandoned files; shutdown
+clears current files. TTL and LRU enforce time, count, and byte limits, and
+media leases prevent deletion during an active stream. A successful source
+deletion invalidates associated preview work. Creation and eviction never write
+the manifest, create output records, or alter persistent storage counts.

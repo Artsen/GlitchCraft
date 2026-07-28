@@ -34,5 +34,9 @@ class ProcessingCanceled(GlitchCraftError):
     """A cooperative media operation was canceled."""
 
 
+class MotionPreviewSeekError(MediaReadError):
+    """A decoder could not be aligned to the requested absolute source frame."""
+
+
 class QueueCapacityError(GlitchCraftError):
     """The bounded background queue cannot accept more work."""

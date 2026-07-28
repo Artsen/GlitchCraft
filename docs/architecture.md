@@ -78,3 +78,13 @@ from selection and feeds the existing Recipe v2 `enabled` field. Metadata loads 
 startup, resolver requests are isolated per effect, and selection causes no API traffic.
 Preview and schedule controllers retain their existing revision guards. A failed preview
 keeps the previous object URL until a successful replacement is available.
+
+# Runtime motion-preview boundary
+
+Motion-preview clips are a separate runtime-only job domain. The factory owns a
+bounded `MotionPreviewClipManager`, but package import starts no worker. Its
+queue, active work, terminal snapshots, TTL/LRU cache, media leases, and H.264
+files are outside the persistent repository and manifest. Recipe v2 compiles
+once against the complete source timeline; verified seeking and absolute
+source-frame indexes preserve equivalence with still preview and full
+rendering. Shutdown cancels work and deletes every preview artifact.
