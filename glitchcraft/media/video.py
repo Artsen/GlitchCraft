@@ -1,8 +1,10 @@
 """OpenCV video processing with explicit BGR/RGB boundaries."""
 
+import math
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import cv2
 import numpy as np
@@ -11,7 +13,12 @@ from numpy.typing import NDArray
 from glitchcraft.contracts.effects import Recipe, RecipeDocument, RecipeV2
 from glitchcraft.effects.engine import apply_effect_stack
 from glitchcraft.effects.temporal import CompiledRecipe, MediaTimelineContext, compile_recipe
-from glitchcraft.errors import MediaReadError, MediaWriteError, ProcessingCanceled
+from glitchcraft.errors import (
+    MediaReadError,
+    MediaWriteError,
+    MotionPreviewSeekError,
+    ProcessingCanceled,
+)
 from glitchcraft.jobs.telemetry import FrameProgressSnapshot
 from glitchcraft.media.color import bgr_to_rgb, rgb_to_bgr
 from glitchcraft.media.image_io import save_image_rgb
@@ -19,6 +26,175 @@ from glitchcraft.media.image_io import save_image_rgb
 ProgressHook = Callable[[FrameProgressSnapshot], None]
 CancellationCheck = Callable[[], bool]
 ActivationHook = Callable[[int, tuple[tuple[str, float], ...]], None]
+
+
+@dataclass(frozen=True)
+class ClipFrameProgress:
+    """Bounded motion-preview progress using absolute source frame indexes."""
+
+    frames_processed: int
+    total_frames: int
+    current_source_frame: int
+    source_frame_rate: float
+
+
+ClipProgressHook = Callable[[ClipFrameProgress], None]
+ProcessedFrameHook = Callable[[int, NDArray[np.uint8]], None]
+
+
+def bounded_preview_dimensions(
+    width: int,
+    height: int,
+    *,
+    maximum_width: int,
+    maximum_height: int,
+) -> tuple[int, int]:
+    """Fit inside the configured box, never upscale, and return even dimensions."""
+
+    if min(width, height, maximum_width, maximum_height) <= 0:
+        raise ValueError("motion preview dimensions must be positive")
+    scale = min(1.0, maximum_width / width, maximum_height / height)
+    output_width = int(math.floor(width * scale / 2) * 2)
+    output_height = int(math.floor(height * scale / 2) * 2)
+    if output_width < 2 or output_height < 2:
+        raise ValueError("motion preview dimensions are too small for H.264")
+    return output_width, output_height
+
+
+def seek_video_capture_exact(
+    capture: Any,
+    target_frame: int,
+    *,
+    cancellation_check: CancellationCheck | None = None,
+    maximum_attempts: int = 3,
+) -> int:
+    """Align the decoder's next read to an exact frame using bounded retries."""
+
+    if target_frame < 0:
+        raise ValueError("target frame cannot be negative")
+    retry_offsets = (0, 12, 60)
+    for attempt in range(maximum_attempts):
+        if cancellation_check is not None and cancellation_check():
+            raise ProcessingCanceled("Motion preview seeking was canceled.")
+        seek_target = max(0, target_frame - retry_offsets[min(attempt, 2)])
+        if not capture.set(cv2.CAP_PROP_POS_FRAMES, seek_target):
+            continue
+        try:
+            position_value = float(capture.get(cv2.CAP_PROP_POS_FRAMES))
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(position_value):
+            continue
+        next_frame = round(position_value)
+        if next_frame > target_frame:
+            continue
+        while next_frame < target_frame:
+            if cancellation_check is not None and cancellation_check():
+                raise ProcessingCanceled("Motion preview seeking was canceled.")
+            readable, _discarded = capture.read()
+            if not readable:
+                break
+            next_frame += 1
+        if next_frame == target_frame:
+            return next_frame
+    raise MotionPreviewSeekError(
+        f"The decoder could not align exactly to source frame {target_frame}."
+    )
+
+
+def process_video_clip(
+    input_path: Path,
+    output_path: Path,
+    recipe: RecipeDocument,
+    *,
+    timeline_context: MediaTimelineContext,
+    start_frame: int,
+    end_frame: int,
+    maximum_width: int,
+    maximum_height: int,
+    progress_hook: ClipProgressHook | None = None,
+    processed_frame_hook: ProcessedFrameHook | None = None,
+    cancellation_check: CancellationCheck | None = None,
+) -> tuple[int, int]:
+    """Process a bounded source-frame interval without creating a clip-local timeline."""
+
+    if start_frame < 0 or end_frame > timeline_context.total_frames or end_frame <= start_frame:
+        raise ValueError("motion preview frame window is invalid")
+    if end_frame - start_frame < 2:
+        raise ValueError("motion preview requires at least two frames")
+    if cancellation_check is not None and cancellation_check():
+        raise ProcessingCanceled("Motion preview processing was canceled.")
+    capture = cv2.VideoCapture(str(input_path))
+    writer: cv2.VideoWriter | None = None
+    try:
+        if not capture.isOpened():
+            raise MediaReadError("The video could not be opened.")
+        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        output_dimensions = bounded_preview_dimensions(
+            width,
+            height,
+            maximum_width=maximum_width,
+            maximum_height=maximum_height,
+        )
+        source_fps = float(timeline_context.frame_rate)
+        compiled = (
+            compile_recipe(recipe, timeline_context) if isinstance(recipe, RecipeV2) else None
+        )
+        seek_video_capture_exact(
+            capture,
+            start_frame,
+            cancellation_check=cancellation_check,
+        )
+        writer = cv2.VideoWriter(
+            str(output_path),
+            cv2.VideoWriter_fourcc(*"mp4v"),  # type: ignore[attr-defined]
+            source_fps,
+            output_dimensions,
+        )
+        if not writer.isOpened():
+            raise MediaWriteError("The motion preview intermediate could not be created.")
+        total = end_frame - start_frame
+        for source_frame in range(start_frame, end_frame):
+            if cancellation_check is not None and cancellation_check():
+                raise ProcessingCanceled("Motion preview processing was canceled.")
+            readable, frame_bgr = capture.read()
+            if not readable or frame_bgr is None:
+                raise MediaReadError(
+                    f"The source ended before motion preview frame {source_frame}."
+                )
+            processed: NDArray[np.uint8] = apply_effect_stack(
+                bgr_to_rgb(cast(NDArray[np.uint8], frame_bgr)),
+                recipe,
+                frame_index=source_frame,
+                compiled_recipe=compiled,
+            )
+            if processed_frame_hook is not None:
+                processed_frame_hook(source_frame, processed.copy())
+            if (processed.shape[1], processed.shape[0]) != output_dimensions:
+                processed = cast(
+                    NDArray[np.uint8],
+                    cv2.resize(
+                        processed,
+                        output_dimensions,
+                        interpolation=cv2.INTER_AREA,
+                    ),
+                )
+            writer.write(rgb_to_bgr(processed))
+            if progress_hook is not None:
+                progress_hook(
+                    ClipFrameProgress(
+                        frames_processed=source_frame - start_frame + 1,
+                        total_frames=total,
+                        current_source_frame=source_frame,
+                        source_frame_rate=source_fps,
+                    )
+                )
+        return output_dimensions
+    finally:
+        capture.release()
+        if writer is not None:
+            writer.release()
 
 
 def create_video_preview(input_path: Path, preview_path: Path, recipe: Recipe) -> None:

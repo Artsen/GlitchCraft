@@ -32,6 +32,9 @@ CAPABILITY_SLUGS = (
     "basic-effect-intensity",
     "effect-burst-range",
     "effect-pattern-regeneration",
+    "motion-preview-clips",
+    "cancellable-motion-previews",
+    "ephemeral-preview-cache",
 )
 SUPPORTED_VIDEO_EXTENSIONS = ("avi", "mkv", "mov", "mp4")
 
@@ -134,7 +137,10 @@ def _basic_profile_metadata(effect_type: Any) -> dict[str, Any]:
 
 
 def capability_details(
-    *, storage_available: bool, video_manager_running: bool = True
+    *,
+    storage_available: bool,
+    video_manager_running: bool = True,
+    motion_preview_manager_running: bool = True,
 ) -> list[dict[str, Any]]:
     video_ready = ffmpeg_available() and ffprobe_available() and storage_available
     return [
@@ -230,6 +236,19 @@ def capability_details(
             "available": storage_available,
             "optional": True,
         },
+        *[
+            {
+                "slug": slug,
+                "exists": True,
+                "available": video_ready and motion_preview_manager_running,
+                "optional": True,
+            }
+            for slug in (
+                "motion-preview-clips",
+                "cancellable-motion-previews",
+                "ephemeral-preview-cache",
+            )
+        ],
         {
             "slug": "video-preview",
             "exists": True,

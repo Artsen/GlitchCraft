@@ -127,3 +127,38 @@ On the PR development machine, 80,000 individual resolutions completed in 4.454 
 80,000 inferences completed in 20.133 seconds (251.658 µs per effect; 2.013 ms per batch of
 eight). Resolution performs no media decoding, FFmpeg work, or schedule compilation, and
 resolved recipes add no render-time overhead.
+
+# Motion-preview validation
+
+Run the focused Python and browser coverage with:
+
+```powershell
+python -m pytest tests/test_motion_preview.py
+npm run test:browser
+npm run review:ui-screens
+```
+
+Motion-preview tests cover strict v1 validation, fractional frame boundaries,
+verified exact seek, absolute source-frame execution, no-upscale geometry,
+active/ready deduplication, queue capacity, cancellation, TTL, count/byte LRU
+eviction, streaming leases, source invalidation, startup/shutdown cleanup,
+no-manifest mutation, API redaction, byte ranges, capability metadata, and all
+required interface states. Marked real-media coverage verifies the bounded
+silent H.264 profile with FFmpeg and FFprobe when installed.
+
+The deterministic UI review now generates 24 captures, adding motion empty,
+queued, processing, ready, stale, failed, and canceled states across desktop,
+medium, tablet, and mobile layouts. Every capture is manually inspected for
+containment, hierarchy, readable status, and stable previous-media retention.
+
+On the PR development machine, a representative no-effect three-second window
+from a 1280 × 720, 30 fps source completed in 1.340 seconds; the first processed
+frame was observed at 0.069 seconds. Ten thousand canonical cache-key builds
+averaged 23.81 microseconds, ready lookups 18.80 microseconds, initial admission
+337.10 microseconds, and a ready-cache submission 112.10 microseconds. One
+actual ready-entry eviction took 218.90 microseconds. The redacted ready
+snapshot serialized to 932 bytes and the test clip to 34,297 bytes. These are
+representative diagnostics, not cross-platform timing guarantees. Bounds on
+queue, workers, clip duration, dimensions, FPS, stderr, snapshots, terminal
+history, cache entries, cache bytes, TTL, and media leases are the enforced
+requirements.

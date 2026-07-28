@@ -57,3 +57,17 @@ The concise telemetry phrase continues counting enabled instances, not active
 effects on one scheduled frame. Event-level changes do not create milestones or
 manifest writes. Individual job and output metadata expose `recipeVersion` so
 clients can distinguish legacy-continuous work from temporal work.
+
+## Runtime motion-preview lifecycle
+
+Motion previews do not use persistent video-job records. Their independent
+bounded lifecycle is `queued → preparing → processing → finalizing → verifying
+→ ready`, with `failed`, `canceled`, and `expired` terminal states. The default
+coordinator has one worker and three waiting slots. Active requests deduplicate
+by a canonical source/recipe/window/profile key; ready requests additionally
+become cache hits.
+
+Cancellation is cooperative during exact seek and frame processing and
+terminates FFmpeg during finalization. Shutdown cancels all work and deletes all
+ready outputs. This independent coordinator guarantees bounded preview work but
+does not claim global CPU fairness with a simultaneous persistent render.

@@ -71,3 +71,18 @@ timeline editing.
 
 Stable capability slugs are `progressive-effect-controls`, `basic-effect-intensity`,
 `effect-burst-range`, and `effect-pattern-regeneration`.
+
+# Motion-preview discovery
+
+Application version 0.4.0 adds motion-preview contract v1 and capability slugs
+`motion-preview-clips`, `cancellable-motion-previews`, and
+`ephemeral-preview-cache`. `/metadata` reports strict duration, output
+profile, cache, queue, and endpoint bounds. `/ready` reports the preview manager
+independently; a full preview queue does not make image work globally degraded.
+Tool absence makes the capability unavailable without changing its implemented
+status.
+
+Motion-preview status and media are runtime-only and use `no-store`. Discovery
+does not expose cache keys, local paths, process output, or worker identities.
+See [motion-preview-clips.md](motion-preview-clips.md) for the endpoint and
+lifecycle contract.

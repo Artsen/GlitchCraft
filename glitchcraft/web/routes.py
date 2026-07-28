@@ -27,6 +27,11 @@ from werkzeug.utils import secure_filename
 from glitchcraft.contracts.effects import MAX_SEED, Recipe, RecipeDocument, RecipeV2
 from glitchcraft.contracts.image_workflow import ImageRecipeRequest, ImageSourceOptions
 from glitchcraft.contracts.legacy import FullVideoRequest, LegacyParameters, UploadMode
+from glitchcraft.contracts.motion_preview import (
+    MOTION_PREVIEW_CLIP_CONTRACT_VERSION,
+    MotionPreviewClipRequest,
+    normalize_motion_preview_window,
+)
 from glitchcraft.contracts.progressive import (
     BASIC_CONTROL_CONTRACT_VERSION,
     BASIC_EFFECT_PROFILE_VERSION,
@@ -40,6 +45,7 @@ from glitchcraft.effects.temporal import MediaTimelineContext, compile_recipe
 from glitchcraft.errors import ExternalToolError, GlitchCraftError, QueueCapacityError
 from glitchcraft.jobs.contracts import EffectScheduleRequest, VideoJobRequest, VideoPreviewRequest
 from glitchcraft.jobs.manager import VideoJobManager
+from glitchcraft.jobs.motion_preview import MotionPreviewClipManager, MotionPreviewState
 from glitchcraft.jobs.telemetry import FrameProgressSnapshot, VideoJobPhase
 from glitchcraft.media.ffmpeg import reencode_for_browser
 from glitchcraft.media.image_io import (
@@ -171,6 +177,13 @@ def _video_manager() -> VideoJobManager:
     return cast(VideoJobManager, current_app.extensions["video_job_manager"])
 
 
+def _motion_preview_manager() -> MotionPreviewClipManager:
+    return cast(
+        MotionPreviewClipManager,
+        current_app.extensions["motion_preview_manager"],
+    )
+
+
 def _json_not_found(asset: str) -> tuple[Response, int]:
     return jsonify(status="error", message=f"Unknown image {asset}."), 404
 
@@ -265,6 +278,10 @@ def _video_source_json(source: VideoSourceRecord) -> dict[str, Any]:
         "originalUrl": url_for("glitchcraft.serve_video_source", source_id=source.id),
         "downloadUrl": url_for("glitchcraft.download_video_source", source_id=source.id),
         "previewUrl": url_for("glitchcraft.preview_video_source", source_id=source.id),
+        "motionPreviewUrl": url_for(
+            "glitchcraft.create_motion_preview_clip",
+            source_id=source.id,
+        ),
         "jobsUrl": url_for("glitchcraft.create_video_job", source_id=source.id),
         "outputCount": len(outputs),
         "jobCount": len(jobs),
@@ -435,6 +452,38 @@ def metadata() -> Response | tuple[Response, int]:
             "advancedCustomizationAvailable": True,
             "intensityRange": {"minimum": 0, "maximum": 100},
         },
+        motionPreviewClips={
+            "contractVersion": MOTION_PREVIEW_CLIP_CONTRACT_VERSION,
+            "minimumDurationSeconds": 0.5,
+            "create": "/api/video-sources/{sourceId}/preview-clips",
+            "status": "/api/motion-preview-clips/{previewClipId}",
+            "cancel": "/api/motion-preview-clips/{previewClipId}/cancel",
+            "delete": "/api/motion-preview-clips/{previewClipId}",
+            "media": "/api/motion-preview-clips/{previewClipId}/media",
+            "endpoints": {
+                "create": "/api/video-sources/{sourceId}/preview-clips",
+                "status": "/api/motion-preview-clips/{previewClipId}",
+                "cancel": "/api/motion-preview-clips/{previewClipId}/cancel",
+                "delete": "/api/motion-preview-clips/{previewClipId}",
+                "media": "/api/motion-preview-clips/{previewClipId}/media",
+            },
+            "maximumDurationSeconds": current_app.config["MOTION_PREVIEW_MAX_DURATION_SECONDS"],
+            "defaultBeforeSeconds": 1,
+            "defaultAfterSeconds": 2,
+            "maximumOutputWidth": current_app.config["MOTION_PREVIEW_MAX_OUTPUT_WIDTH"],
+            "maximumOutputHeight": current_app.config["MOTION_PREVIEW_MAX_OUTPUT_HEIGHT"],
+            "maximumOutputFps": current_app.config["MOTION_PREVIEW_MAX_OUTPUT_FPS"],
+            "audio": "omitted",
+            "outputProfile": {
+                "maximumWidth": current_app.config["MOTION_PREVIEW_MAX_OUTPUT_WIDTH"],
+                "maximumHeight": current_app.config["MOTION_PREVIEW_MAX_OUTPUT_HEIGHT"],
+                "maximumFramesPerSecond": current_app.config["MOTION_PREVIEW_MAX_OUTPUT_FPS"],
+                "videoCodec": "h264",
+                "pixelFormat": "yuv420p",
+                "audio": False,
+            },
+            **_motion_preview_manager().status(),
+        },
         library={
             "imageSources": len(repository.list_sources()) if repository.available else 0,
             "imageOutputs": len(repository.list_outputs()) if repository.available else 0,
@@ -504,7 +553,11 @@ def readiness() -> tuple[Response, int]:
     ffmpeg_ready = ffmpeg_available()
     ffprobe_ready = ffprobe_available()
     manager_status = _video_manager().status()
+    preview_status = _motion_preview_manager().status()
     manager_ready = manager_status["workers"] > 0 or bool(current_app.config.get("TESTING"))
+    preview_manager_ready = bool(preview_status["running"]) or bool(
+        current_app.config.get("TESTING")
+    )
     queue_available = manager_status["queued"] < manager_status["capacity"]
     report = repository.last_report
     degraded_storage = report.state in {"changed", "recovered", "migrated"} or (
@@ -554,6 +607,18 @@ def readiness() -> tuple[Response, int]:
             "state": "available" if manager_ready else "unavailable",
             "queueAvailable": queue_available,
         },
+        "motionPreviewClips": {
+            **preview_status,
+            "state": (
+                "available"
+                if preview_manager_ready and ffmpeg_ready and ffprobe_ready and writable
+                else "unavailable"
+            ),
+            "queueAvailable": int(preview_status["queued"]) < int(preview_status["capacity"]),
+            "ffmpegAvailable": ffmpeg_ready,
+            "ffprobeAvailable": ffprobe_ready,
+            "storageAvailable": writable,
+        },
         "reconciliation": {
             "state": report.state,
             "orphanFiles": report.orphan_sources + report.orphan_outputs,
@@ -566,6 +631,7 @@ def readiness() -> tuple[Response, int]:
 def capabilities() -> Response:
     repository = _repository()
     manager_status = _video_manager().status()
+    preview_status = _motion_preview_manager().status()
     return jsonify(
         schemaVersion=1,
         service=APP_ID,
@@ -573,6 +639,9 @@ def capabilities() -> Response:
             storage_available=repository.available,
             video_manager_running=(
                 manager_status["workers"] > 0 or bool(current_app.config.get("TESTING"))
+            ),
+            motion_preview_manager_running=(
+                bool(preview_status["running"]) or bool(current_app.config.get("TESTING"))
             ),
         ),
         ffmpeg={"available": ffmpeg_available()},
@@ -1115,6 +1184,103 @@ def preview_video_source(source_id: str) -> Response | tuple[Response, int]:
             preview_path.unlink(missing_ok=True)
 
 
+@bp.post("/api/video-sources/<source_id>/preview-clips")
+def create_motion_preview_clip(source_id: str) -> Response | tuple[Response, int]:
+    try:
+        _reject_query_parameters()
+        if not ffmpeg_available() or not ffprobe_available():
+            raise ExternalToolError("Motion preview tools are unavailable.")
+        payload = MotionPreviewClipRequest.model_validate(request.get_json(silent=True))
+        manager = _motion_preview_manager()
+        if payload.before_seconds + payload.after_seconds > manager.maximum_duration_seconds:
+            raise ValueError(
+                f"motion preview duration cannot exceed "
+                f"{manager.maximum_duration_seconds:g} seconds"
+            )
+        source = _repository().get_video_source(source_id)
+        window = normalize_motion_preview_window(payload, _source_timeline(source))
+        submission = manager.submit(source, payload, window)
+        response = jsonify(submission.snapshot.model_dump(mode="json", by_alias=True))
+        return _no_store(response), 200 if submission.ready_cache_hit else 202
+    except (ValidationError, ValueError) as exc:
+        return _validation_error(exc)
+    except QueueCapacityError as exc:
+        return jsonify(status="error", message=str(exc)), 429
+    except ExternalToolError as exc:
+        return jsonify(status="error", message=str(exc)), 503
+    except RuntimeError as exc:
+        return jsonify(status="error", message=str(exc)), 503
+    except (AssetNotFoundError, StorageUnavailableError) as exc:
+        return _storage_error(exc)
+
+
+@bp.get("/api/motion-preview-clips/<preview_clip_id>")
+def get_motion_preview_clip(preview_clip_id: str) -> Response | tuple[Response, int]:
+    try:
+        _reject_query_parameters()
+        snapshot = _motion_preview_manager().get(preview_clip_id)
+        return _no_store(jsonify(snapshot.model_dump(mode="json", by_alias=True)))
+    except ValueError as exc:
+        return _validation_error(exc)
+    except LookupError as exc:
+        return jsonify(status="error", message=str(exc)), 404
+
+
+@bp.post("/api/motion-preview-clips/<preview_clip_id>/cancel")
+def cancel_motion_preview_clip(preview_clip_id: str) -> Response | tuple[Response, int]:
+    try:
+        _reject_query_parameters()
+        snapshot = _motion_preview_manager().cancel(preview_clip_id)
+        return _no_store(jsonify(snapshot.model_dump(mode="json", by_alias=True))), 202
+    except LookupError as exc:
+        return jsonify(status="error", message=str(exc)), 404
+    except ValueError as exc:
+        return jsonify(status="error", message=str(exc)), 409
+
+
+@bp.delete("/api/motion-preview-clips/<preview_clip_id>")
+def delete_motion_preview_clip(preview_clip_id: str) -> Response | tuple[Response, int]:
+    try:
+        _reject_query_parameters()
+        _motion_preview_manager().delete(preview_clip_id)
+        return jsonify(status="deleted", previewClipId=preview_clip_id)
+    except ValueError as exc:
+        return _validation_error(exc)
+    except LookupError as exc:
+        return jsonify(status="error", message=str(exc)), 404
+
+
+@bp.route(
+    "/api/motion-preview-clips/<preview_clip_id>/media",
+    methods=["GET", "HEAD"],
+)
+def serve_motion_preview_clip(preview_clip_id: str) -> Response | tuple[Response, int]:
+    try:
+        _reject_query_parameters()
+        snapshot = _motion_preview_manager().get(preview_clip_id)
+    except ValueError as exc:
+        return _validation_error(exc)
+    except LookupError as exc:
+        return jsonify(status="error", message=str(exc)), 404
+    if snapshot.state != MotionPreviewState.READY:
+        return jsonify(status="error", message="Motion preview media is not ready."), 409
+    lease = _motion_preview_manager().lease_media(preview_clip_id)
+    try:
+        path = lease.__enter__()
+        response = stream_path(
+            path,
+            mime_type="video/mp4",
+            download_name=f"motion-preview-{preview_clip_id}.mp4",
+        )
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.call_on_close(lambda: lease.__exit__(None, None, None))
+        return response
+    except LookupError as exc:
+        lease.__exit__(type(exc), exc, exc.__traceback__)
+        return jsonify(status="error", message=str(exc)), 404
+
+
 @bp.post("/api/video-sources/<source_id>/effect-schedule")
 def inspect_effect_schedule(source_id: str) -> Response | tuple[Response, int]:
     try:
@@ -1291,6 +1457,7 @@ def delete_video_source(source_id: str) -> Response | tuple[Response, int]:
         if cascade not in {"true", "false"}:
             raise ValueError("cascade must be true or false")
         outputs, jobs = _repository().delete_video_source(source_id, cascade=cascade == "true")
+        _motion_preview_manager().invalidate_source(source_id)
         return jsonify(
             status="deleted",
             sourceId=source_id,

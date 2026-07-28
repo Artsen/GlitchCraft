@@ -62,3 +62,18 @@ Focus rings remain visible, hidden panels are inert, icon-free buttons use expli
 labels, reduced motion is honored, and forced-colors mode receives simplified selection and
 slider treatments. Screenshot and geometry review cover 1440 x 900, 1280 x 720,
 1024 x 768, 768 x 1024, 390 x 844, and 360 x 800.
+
+## Still and motion preview roles
+
+The media surface exposes a semantic Still/Motion tablist. Still is selected
+initially. Motion adds one bounded, aspect-preserving native video player plus
+compact before/after controls, anchor/total context, explicit create/update,
+contextual cancel, and progress details.
+
+Motion never auto-renders from sliders or navigation. A changed source,
+timestamp, recipe, window, or seed marks the last ready clip stale and keeps it
+playable. Selection, disclosure, and mobile navigation are not recipe changes.
+Empty, queued, processing, finalizing, verifying, ready, stale, failed,
+canceled, and playback-error states retain stable geometry, text labels,
+visible focus, reduced-motion behavior, and a phase-throttled polite live
+region.

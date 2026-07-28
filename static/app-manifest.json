@@ -21,7 +21,10 @@
     "progressive-effect-controls",
     "basic-effect-intensity",
     "effect-burst-range",
-    "effect-pattern-regeneration"
+    "effect-pattern-regeneration",
+    "motion-preview-clips",
+    "cancellable-motion-previews",
+    "ephemeral-preview-cache"
   ],
   "defaults": {
     "apiAddress": "http://127.0.0.1:5000",
@@ -38,5 +41,5 @@
   "id": "glitchcraft",
   "name": "GlitchCraft",
   "schemaVersion": 1,
-  "version": "0.3.1"
+  "version": "0.4.0"
 }

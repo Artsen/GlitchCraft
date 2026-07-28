@@ -34,6 +34,70 @@ const previewSvg = Buffer.from(`
     </g>
   </svg>
 `);
+const motionMp4 = Buffer.from(
+  "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMzbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAl10cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAAAkAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHVbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABgG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAUBzdGJsAAAAwHN0c2QAAAAAAAAAAQAAALBhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAJABIAAAASAAAAAAAAAABFUxhdmM2Mi4yOC4xMDEgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAANmF2Y0MBZAAK/+EAGWdkAAqs2UR/nwEQAAADABAAAAMAQPEiWWABAAZo6+PLIsD9+PgAAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAAAFzAAAAAAAAAAGHN0dHMAAAAAAAAAAQAAAAIAACAAAAAAFHN0c3MAAAAAAAAAAQAAAAEAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAIAAAABAAAAHHN0c3oAAAAAAAAAAAAAAAIAAALYAAAADgAAABRzdGNvAAAAAAAAAAEAAANjAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2Mi4xMi4xMDEAAAAIZnJlZQAAAu5tZGF0AAACrQYF//+p3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NSByMzIyMyAwNDgwY2IwIC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyNSAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTEgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MzoweDExMyBtZT1oZXggc3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MSBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0zIGJfcHlyYW1pZD0yIGJfYWRhcHQ9MSBiX2JpYXM9MCBkaXJlY3Q9MSB3ZWlnaHRiPTEgb3Blbl9nb3A9MCB3ZWlnaHRwPTIga2V5aW50PTI1MCBrZXlpbnRfbWluPTIgc2NlbmVjdXQ9NDAgaW50cmFfcmVmcmVzaD0wIHJjX2xvb2thaGVhZD00MCByYz1jcmYgbWJ0cmVlPTEgY3JmPTIzLjAgcWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MToxLjAwAIAAAAAjZYiEABT//uzafgU3Gy45vzjeJrcrqaemJWAE7ZghquJQK60AAAAKQZohbEEv/rU5WA==",
+  "base64",
+);
+
+function motionStatus(id, state, overrides = {}) {
+  const active = ["queued", "preparing", "processing", "finalizing", "verifying"].includes(
+    state,
+  );
+  return {
+    previewClipId: id,
+    sourceId: "ui-review-source",
+    state,
+    phase:
+      {
+        queued: "queued",
+        preparing: "seeking",
+        processing: "applying_effects",
+        finalizing: "finalizing_mp4",
+        verifying: "verifying_output",
+        ready: "ready",
+        failed: "failed",
+        canceled: "canceled",
+      }[state] || state,
+    progress:
+      {queued: 0, preparing: 3, processing: 46, finalizing: 91, verifying: 99, ready: 100}[
+        state
+      ] || 0,
+    framesProcessed: state === "processing" ? 42 : state === "ready" ? 90 : 0,
+    totalFrames: 90,
+    currentSourceFrame: state === "processing" ? 56 : state === "ready" ? 104 : null,
+    sourceStartFrame: 15,
+    sourceEndFrame: 105,
+    actualStartSeconds: 0.5,
+    actualEndSeconds: 3.5,
+    anchorSeconds: 1.5,
+    currentFramesPerSecond: state === "processing" ? 23.4 : null,
+    averageFramesPerSecond: state === "processing" ? 22.8 : null,
+    elapsedSeconds: state === "processing" ? 1.8 : 0,
+    estimatedRemainingSeconds: state === "processing" ? 2.1 : null,
+    cacheHit: false,
+    createdAt: "2026-07-28T08:00:00Z",
+    updatedAt: "2026-07-28T08:00:02Z",
+    mediaUrl: state === "ready" ? `/api/motion-preview-clips/${id}/media` : null,
+    width: state === "ready" ? 960 : null,
+    height: state === "ready" ? 540 : null,
+    frameRate: state === "ready" ? "30/1" : null,
+    durationSeconds: state === "ready" ? 3 : null,
+    frameCount: state === "ready" ? 90 : null,
+    fileSize: state === "ready" ? 245760 : null,
+    videoCodec: state === "ready" ? "h264" : null,
+    pixelFormat: state === "ready" ? "yuv420p" : null,
+    hasAudio: state === "ready" ? false : null,
+    expiresAt: state === "ready" ? "2026-07-28T08:15:00Z" : null,
+    recipeVersion: 2,
+    seed: 20260728,
+    error:
+      state === "failed"
+        ? {code: "motion_preview_failed", message: "Motion preview failed safely."}
+        : null,
+    active,
+    ...overrides,
+  };
+}
 
 async function capture(page, name) {
   await page.screenshot({
@@ -45,6 +109,8 @@ async function capture(page, name) {
 
 test("captures the deterministic focused-workspace review set", async ({page}) => {
   let jobState = "processing";
+  let motionState = "queued";
+  let motionId = "ui-motion-one";
   await page.route("**/api/video-sources", (route) =>
     route.fulfill({
       status: 201,
@@ -158,6 +224,34 @@ test("captures the deterministic focused-workspace review set", async ({page}) =
       }),
     });
   });
+  await page.route("**/api/video-sources/*/preview-clips", (route) =>
+    route.fulfill({
+      status: motionState === "ready" ? 200 : 202,
+      contentType: "application/json",
+      body: JSON.stringify(motionStatus(motionId, motionState)),
+    }),
+  );
+  await page.route("**/api/motion-preview-clips/*/cancel", (route) =>
+    route.fulfill({
+      status: 202,
+      contentType: "application/json",
+      body: JSON.stringify(motionStatus(motionId, "canceled")),
+    }),
+  );
+  await page.route("**/api/motion-preview-clips/*/media", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "video/mp4",
+      body: motionMp4,
+    }),
+  );
+  await page.route("**/api/motion-preview-clips/*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(motionStatus(motionId, motionState)),
+    }),
+  );
 
   await page.setViewportSize({width: 1440, height: 900});
   await page.goto("/");
@@ -173,6 +267,38 @@ test("captures the deterministic focused-workspace review set", async ({page}) =
   await page.getByRole("button", {name: "Create video preview"}).click();
   await expect(page.locator("#video-preview-stage")).toHaveAttribute("data-state", "ready");
   await capture(page, "desktop-1440-uploaded");
+
+  await page.getByRole("tab", {name: "Motion"}).click();
+  await capture(page, "desktop-1440-motion-empty");
+  motionState = "queued";
+  await page.getByRole("button", {name: "Preview motion"}).click();
+  await expect(page.locator("#motion-preview-badge")).toHaveText("Queued");
+  await capture(page, "desktop-1440-motion-queued");
+  motionState = "processing";
+  await expect(page.locator("#motion-preview-badge")).toHaveText("Rendering");
+  await capture(page, "desktop-1440-motion-processing");
+  motionState = "ready";
+  await expect(page.locator("#motion-preview-badge")).toHaveText("Ready");
+  await capture(page, "desktop-1440-motion-ready");
+  const noise = page.locator('.temporal-control[data-effect-id="legacy-noise"]');
+  await noise.locator('[data-basic-role="intensity"]').fill("61");
+  await expect(page.locator("#motion-preview-badge")).toHaveText("Out of date");
+  await capture(page, "desktop-1440-motion-stale");
+  motionId = "ui-motion-failed";
+  motionState = "failed";
+  await page.getByRole("button", {name: "Update motion preview"}).click();
+  await expect(page.locator("#motion-preview-badge")).toHaveText("Failed");
+  await capture(page, "desktop-1440-motion-failed");
+  motionId = "ui-motion-canceled";
+  motionState = "queued";
+  await page.getByRole("button", {name: "Update motion preview"}).click();
+  await page.getByRole("button", {name: "Cancel motion preview"}).click();
+  await expect(page.locator("#motion-preview-badge")).toHaveText("Canceled");
+  await capture(page, "desktop-1440-motion-canceled");
+  motionId = "ui-motion-restored";
+  motionState = "ready";
+  await page.getByRole("button", {name: "Update motion preview"}).click();
+  await expect(page.locator("#motion-preview-badge")).toHaveText("Ready");
 
   await page.setViewportSize({width: 1024, height: 768});
   await capture(page, "medium-1024-uploaded");
@@ -203,19 +329,30 @@ test("captures the deterministic focused-workspace review set", async ({page}) =
   await expect(page.locator("#video-progress-heading")).toContainText("Applying 2 effects");
   await page.locator("#progress-indicator").scrollIntoViewIfNeeded();
   await capture(page, "desktop-1440-rendering");
+  await capture(page, "desktop-1440-full-render-with-motion");
 
   jobState = "completed";
   await expect(page.locator("#video-result")).toBeVisible({timeout: 5_000});
   await page.locator("#video-result").scrollIntoViewIfNeeded();
   await capture(page, "desktop-1440-completed");
 
+  motionId = "ui-motion-responsive";
+  motionState = "ready";
+  await page.getByRole("button", {name: "Update motion preview"}).click();
+  await expect(page.locator("#motion-preview-badge")).toHaveText("Ready");
   await page.setViewportSize({width: 768, height: 1024});
   for (const view of ["preview", "inspector", "effects"]) {
     await page.locator(`[data-editor-view="${view}"]`).click();
     await capture(page, `tablet-768-${view}`);
   }
+  await page.locator('[data-editor-view="preview"]').click();
+  await page.locator("#motion-preview-controls").scrollIntoViewIfNeeded();
+  await capture(page, "tablet-768-motion-ready");
 
   await page.setViewportSize({width: 390, height: 844});
+  await page.locator('[data-editor-view="preview"]').click();
+  await page.locator("#motion-preview-controls").scrollIntoViewIfNeeded();
+  await capture(page, "mobile-390-motion-ready");
   await page.locator('[data-editor-view="effects"]').click();
   await capture(page, "mobile-390-effects");
   await page.locator('[data-editor-view="inspector"]').click();
@@ -235,14 +372,24 @@ test("captures the deterministic focused-workspace review set", async ({page}) =
   const captures = [
     "desktop-1440-empty",
     "desktop-1440-uploaded",
+    "desktop-1440-motion-empty",
+    "desktop-1440-motion-queued",
+    "desktop-1440-motion-processing",
+    "desktop-1440-motion-ready",
+    "desktop-1440-motion-stale",
+    "desktop-1440-motion-failed",
+    "desktop-1440-motion-canceled",
     "desktop-1440-advanced",
     "desktop-1440-custom",
     "desktop-1440-rendering",
+    "desktop-1440-full-render-with-motion",
     "desktop-1440-completed",
     "medium-1024-uploaded",
     "tablet-768-preview",
     "tablet-768-inspector",
     "tablet-768-effects",
+    "tablet-768-motion-ready",
+    "mobile-390-motion-ready",
     "mobile-390-effects",
     "mobile-390-basic",
     "mobile-390-advanced",

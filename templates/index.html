@@ -233,6 +233,26 @@
                 </div>
                 <p id="video-source-metadata" class="source-metadata">Choose a video to begin.</p>
               </div>
+              <div class="preview-mode-switch" role="tablist" aria-label="Preview mode">
+                <button
+                  id="still-preview-mode"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="video-preview-stage"
+                >
+                  Still
+                </button>
+                <button
+                  id="motion-preview-mode"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="motion-preview-controls"
+                >
+                  Motion
+                </button>
+              </div>
               <div class="preview-toolbar">
                 <label for="video-preview-time">Timestamp</label>
                 <div class="preview-time-control">
@@ -256,6 +276,16 @@
                 aria-busy="false"
               >
                 <img id="preview-image" alt="Processed preview frame from the uploaded video">
+                <video
+                  id="motion-preview-video"
+                  aria-label="Temporary motion preview"
+                  controls
+                  muted
+                  loop
+                  playsinline
+                  preload="metadata"
+                  hidden
+                ></video>
                 <div id="preview-state" class="preview-state" role="status" aria-live="polite">
                   <strong>No video loaded</strong>
                   <span>Choose a local video above. The editor remains ready while it loads.</span>
@@ -274,6 +304,79 @@
                   Retry preview
                 </button>
               </div>
+              <section
+                id="motion-preview-controls"
+                class="motion-preview-controls"
+                aria-labelledby="motion-preview-heading"
+                hidden
+              >
+                <div class="motion-preview-heading">
+                  <div>
+                    <h3 id="motion-preview-heading">Motion preview</h3>
+                    <p id="motion-preview-window-summary" class="source-metadata">
+                      1 second before · 2 seconds after
+                    </p>
+                  </div>
+                  <span id="motion-preview-badge" class="status-badge">Not generated</span>
+                </div>
+                <div class="motion-window-fields">
+                  <label for="motion-before">Before</label>
+                  <select id="motion-before">
+                    <option value="0">0 seconds</option>
+                    <option value="0.5">0.5 seconds</option>
+                    <option value="1" selected>1 second</option>
+                    <option value="2">2 seconds</option>
+                  </select>
+                  <label for="motion-after">After</label>
+                  <select id="motion-after">
+                    <option value="0.5">0.5 seconds</option>
+                    <option value="1">1 second</option>
+                    <option value="2" selected>2 seconds</option>
+                    <option value="3">3 seconds</option>
+                  </select>
+                </div>
+                <p id="motion-preview-anchor" class="motion-preview-anchor">
+                  Motion preview around 00:00.000 · 3 seconds requested
+                </p>
+                <div class="motion-preview-actions">
+                  <button
+                    id="create-motion-preview"
+                    type="button"
+                    class="action action-primary"
+                    disabled
+                  >
+                    Preview motion
+                  </button>
+                  <button
+                    id="cancel-motion-preview"
+                    type="button"
+                    class="action action-quiet"
+                    hidden
+                  >
+                    Cancel motion preview
+                  </button>
+                </div>
+                <div id="motion-preview-progress" class="motion-preview-progress" hidden>
+                  <label class="visually-hidden" for="motion-preview-progress-bar">
+                    Motion preview progress
+                  </label>
+                  <progress id="motion-preview-progress-bar" value="0" max="100"></progress>
+                  <p id="motion-preview-status">Waiting to begin.</p>
+                </div>
+                <p id="motion-preview-note" class="field-help">
+                  Temporary lower-resolution review clip · muted · expires automatically
+                </p>
+                <details id="motion-preview-details" hidden>
+                  <summary>Motion preview details</summary>
+                  <dl id="motion-preview-metadata" class="metadata-list"></dl>
+                </details>
+                <p
+                  id="motion-preview-announcement"
+                  class="visually-hidden"
+                  role="status"
+                  aria-live="polite"
+                ></p>
+              </section>
             </section>
 
             <aside class="effect-inspector editor-region" aria-labelledby="effect-inspector-heading">

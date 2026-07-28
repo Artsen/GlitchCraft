@@ -58,6 +58,20 @@
     metadataState: "loading",
     metadataRequestCount: 0,
     resolverRequestCount: 0,
+    motionPreviewMode: "still",
+    motionPreviewRevision: 0,
+    motionPreviewController: null,
+    motionStatusController: null,
+    motionPollTimer: null,
+    motionPollFailures: 0,
+    motionActiveClipId: null,
+    motionActiveSignature: null,
+    motionReadyClipId: null,
+    motionReadySignature: null,
+    motionLastStatus: null,
+    motionLastAnnouncedPhase: null,
+    motionCreateRequestCount: 0,
+    motionStatusRequestCount: 0,
     selectionCount: 0,
     performanceMarks: {},
   };
@@ -1231,6 +1245,9 @@
       ? "Supported images: PNG, JPEG, BMP, and TIFF."
       : "Supported videos: MP4, AVI, MOV, and MKV.";
     document.querySelector("#preview-section").hidden = imageMode;
+    if (imageMode) {
+      setMotionMode("still");
+    }
     if (imageState.sourceId) {
       imageWorkspace.hidden = !imageMode;
     }
@@ -1255,6 +1272,47 @@
     message.querySelector("strong").textContent = heading;
     message.querySelector("span").textContent = detail;
     document.querySelector("#retry-video-preview").hidden = state !== "error";
+  }
+
+  function formatMotionTimestamp(seconds) {
+    const safe = Math.max(0, Number(seconds) || 0);
+    const minutes = Math.floor(safe / 60);
+    const remainder = (safe % 60).toFixed(3).padStart(6, "0");
+    return `${String(minutes).padStart(2, "0")}:${remainder}`;
+  }
+
+  function motionWindowValues() {
+    return {
+      beforeSeconds: Number(document.querySelector("#motion-before").value),
+      afterSeconds: Number(document.querySelector("#motion-after").value),
+    };
+  }
+
+  function motionPreviewSignature() {
+    if (!imageState.videoSource) {
+      return null;
+    }
+    const windowValues = motionWindowValues();
+    return JSON.stringify({
+      sourceId: imageState.videoSource.sourceId,
+      recipe: buildRecipe(),
+      timestampSeconds: Number(document.querySelector("#video-preview-time").value),
+      ...windowValues,
+    });
+  }
+
+  function updateMotionWindowSummary() {
+    const {beforeSeconds, afterSeconds} = motionWindowValues();
+    const anchor = Number(document.querySelector("#video-preview-time").value);
+    const total = beforeSeconds + afterSeconds;
+    const compact = (value) => Number(value).toLocaleString("en-US", {maximumFractionDigits: 1});
+    document.querySelector("#motion-preview-window-summary").textContent =
+      `${compact(beforeSeconds)} second${beforeSeconds === 1 ? "" : "s"} before · ` +
+      `${compact(afterSeconds)} second${afterSeconds === 1 ? "" : "s"} after`;
+    document.querySelector("#motion-preview-anchor").textContent =
+      `Motion preview around ${formatMotionTimestamp(anchor)} · ${compact(total)} seconds requested`;
+    const action = document.querySelector("#create-motion-preview");
+    action.disabled = !imageState.videoSource || !videoRecipeReady() || total > 5 || total < 0.5;
   }
 
   async function submitVideoPreview() {
@@ -1286,6 +1344,7 @@
         throw new Error(await errorMessage(response, "The video could not be uploaded."));
       }
       const source = await response.json();
+      clearMotionPreview({deleteRemote: true});
       imageState.videoSource = source;
       imageState.seed = source.seed;
       for (const output of document.querySelectorAll("[data-recipe-seed]")) {
@@ -1301,6 +1360,7 @@
       document.querySelector("#preview-section").hidden = false;
       document.querySelector("#workspace-source-status").textContent = source.originalName;
       document.querySelector("#render-status-badge").textContent = "Ready to render";
+      updateMotionWindowSummary();
       await Promise.allSettled([requestEffectSchedule(), requestVideoPreview()]);
       setNotice("");
     } catch (error) {
@@ -1381,6 +1441,415 @@
       URL.revokeObjectURL(imageState.videoPreviewUrl);
       imageState.videoPreviewUrl = null;
     }
+  }
+
+  function stopMotionPolling() {
+    window.clearTimeout(imageState.motionPollTimer);
+    imageState.motionPollTimer = null;
+    imageState.motionStatusController?.abort();
+    imageState.motionStatusController = null;
+  }
+
+  function setMotionMode(mode) {
+    imageState.motionPreviewMode = mode;
+    const motion = mode === "motion";
+    document.querySelector("#still-preview-mode").setAttribute("aria-selected", String(!motion));
+    document.querySelector("#motion-preview-mode").setAttribute("aria-selected", String(motion));
+    document.querySelector("#motion-preview-controls").hidden = !motion;
+    const video = document.querySelector("#motion-preview-video");
+    const still = document.querySelector("#preview-image");
+    const ready = Boolean(imageState.motionReadyClipId && video.src);
+    video.hidden = !motion || !ready;
+    still.hidden = motion && ready;
+    document.querySelector("#video-preview-heading").textContent = motion
+      ? "Motion review"
+      : "Processed frame";
+    if (motion) {
+      updateMotionWindowSummary();
+    } else {
+      video.pause();
+    }
+  }
+
+  function announceMotion(phase, message) {
+    if (phase !== imageState.motionLastAnnouncedPhase) {
+      document.querySelector("#motion-preview-announcement").textContent = message;
+      imageState.motionLastAnnouncedPhase = phase;
+    }
+  }
+
+  function motionStatusText(status) {
+    if (status.state === "queued") {
+      return "Queued for motion preview";
+    }
+    if (status.state === "preparing") {
+      return `Preparing frames ${status.sourceStartFrame}–${status.sourceEndFrame}`;
+    }
+    if (status.state === "processing") {
+      const speed = Number.isFinite(status.currentFramesPerSecond)
+        ? ` · ${status.currentFramesPerSecond.toFixed(1)} fps`
+        : "";
+      const eta = Number.isFinite(status.estimatedRemainingSeconds)
+        ? ` · about ${Math.max(1, Math.round(status.estimatedRemainingSeconds))}s remaining`
+        : "";
+      return (
+        `Rendering motion preview — frame ${status.framesProcessed} of ${status.totalFrames}` +
+        ` · ${status.progress}%${speed}${eta}`
+      );
+    }
+    if (status.state === "finalizing") {
+      return "Finalizing preview MP4";
+    }
+    if (status.state === "verifying") {
+      return "Verifying preview";
+    }
+    if (status.state === "ready") {
+      return (
+        `Motion preview ready — ${Number(status.durationSeconds).toFixed(1)} seconds · ` +
+        `${status.width}×${status.height} · ${status.frameRate} fps`
+      );
+    }
+    if (status.state === "canceled") {
+      return "Motion preview canceled";
+    }
+    if (status.state === "expired") {
+      return "Motion preview expired";
+    }
+    return status.error?.message || "Motion preview failed";
+  }
+
+  function renderMotionDetails(status) {
+    const details = document.querySelector("#motion-preview-details");
+    if (!status) {
+      details.hidden = true;
+      return;
+    }
+    details.hidden = false;
+    setDefinitionList(document.querySelector("#motion-preview-metadata"), [
+      ["Source frames", `${status.sourceStartFrame}–${status.sourceEndFrame} (end exclusive)`],
+      [
+        "Source window",
+        `${Number(status.actualStartSeconds).toFixed(3)}–${Number(
+          status.actualEndSeconds,
+        ).toFixed(3)} seconds`,
+      ],
+      ["Output", status.width ? `${status.width} × ${status.height}` : "Pending"],
+      ["Frame rate", status.frameRate || "Pending"],
+      ["Output frames", status.frameCount ?? "Pending"],
+      ["File size", status.fileSize ? formatBytes(status.fileSize) : "Pending"],
+      ["Audio", status.hasAudio === false ? "Intentionally omitted" : "Pending"],
+      ["Cache", status.cacheHit ? "Ready cache hit" : "Rendered for this request"],
+      ["Preview ID", status.previewClipId],
+      ["Expires", status.expiresAt || "Pending"],
+      ["Recipe", `v${status.recipeVersion} · seed ${status.seed}`],
+    ]);
+  }
+
+  function renderMotionStatus(status, revision) {
+    if (
+      revision !== imageState.motionPreviewRevision ||
+      status.previewClipId !== imageState.motionActiveClipId
+    ) {
+      return;
+    }
+    imageState.motionLastStatus = status;
+    const controls = document.querySelector("#motion-preview-controls");
+    const badge = document.querySelector("#motion-preview-badge");
+    const progress = document.querySelector("#motion-preview-progress");
+    const progressBar = document.querySelector("#motion-preview-progress-bar");
+    const statusText = motionStatusText(status);
+    const action = document.querySelector("#create-motion-preview");
+    const cancel = document.querySelector("#cancel-motion-preview");
+    const active = ["queued", "preparing", "processing", "finalizing", "verifying"].includes(
+      status.state,
+    );
+    controls.dataset.state = status.state;
+    badge.textContent =
+      {
+        queued: "Queued",
+        preparing: "Preparing",
+        processing: "Rendering",
+        finalizing: "Finalizing",
+        verifying: "Verifying",
+        ready: "Ready",
+        failed: "Failed",
+        canceled: "Canceled",
+        expired: "Expired",
+      }[status.state] || status.state;
+  progress.hidden = false;
+  progressBar.hidden = !active;
+    progressBar.value = status.progress || 0;
+    progressBar.setAttribute("aria-valuenow", String(status.progress || 0));
+    document.querySelector("#motion-preview-status").textContent = statusText;
+    cancel.hidden = !active;
+    action.disabled = active;
+    announceMotion(status.phase || status.state, statusText);
+    renderMotionDetails(status);
+
+    if (status.state === "ready") {
+      stopMotionPolling();
+      imageState.motionActiveClipId = null;
+      imageState.motionReadyClipId = status.previewClipId;
+      imageState.motionReadySignature = imageState.motionActiveSignature;
+      const video = document.querySelector("#motion-preview-video");
+      video.src = status.mediaUrl;
+      video.muted = true;
+      video.loop = true;
+      video.controls = true;
+      action.textContent = "Update motion preview";
+      const currentSignature = motionPreviewSignature();
+      if (currentSignature !== imageState.motionReadySignature) {
+        markMotionPreviewStale(false);
+      } else {
+        action.disabled = false;
+        if (imageState.motionPreviewMode === "motion") {
+          video.hidden = false;
+          document.querySelector("#preview-image").hidden = true;
+          video.play().catch(() => {});
+        }
+      }
+      return;
+    }
+    if (["failed", "canceled", "expired"].includes(status.state)) {
+      stopMotionPolling();
+      imageState.motionActiveClipId = null;
+      action.disabled = !imageState.videoSource;
+      action.textContent = imageState.motionReadyClipId
+        ? "Update motion preview"
+        : "Preview motion";
+      if (status.state === "expired" && imageState.motionReadyClipId === status.previewClipId) {
+        imageState.motionReadyClipId = null;
+        imageState.motionReadySignature = null;
+        document.querySelector("#motion-preview-video").removeAttribute("src");
+        setMotionMode(imageState.motionPreviewMode);
+      }
+    }
+  }
+
+  async function pollMotionPreview(revision, clipId) {
+    if (
+      revision !== imageState.motionPreviewRevision ||
+      clipId !== imageState.motionActiveClipId
+    ) {
+      return;
+    }
+    imageState.motionStatusController?.abort();
+    const controller = new AbortController();
+    imageState.motionStatusController = controller;
+    imageState.motionStatusRequestCount += 1;
+    try {
+      const response = await fetch(
+        `/api/motion-preview-clips/${encodeURIComponent(clipId)}`,
+        {signal: controller.signal},
+      );
+      if (response.status === 404) {
+        renderMotionStatus(
+          {
+            ...imageState.motionLastStatus,
+            previewClipId: clipId,
+            state: "expired",
+            phase: "expired",
+            progress: 100,
+          },
+          revision,
+        );
+        return;
+      }
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, "Motion preview status is unavailable."));
+      }
+      imageState.motionPollFailures = 0;
+      const status = await response.json();
+      renderMotionStatus(status, revision);
+      if (
+        revision === imageState.motionPreviewRevision &&
+        clipId === imageState.motionActiveClipId
+      ) {
+        imageState.motionPollTimer = window.setTimeout(
+          () => pollMotionPreview(revision, clipId),
+          status.state === "queued" ? 1000 : 650,
+        );
+      }
+    } catch (error) {
+      if (error.name !== "AbortError" && revision === imageState.motionPreviewRevision) {
+        imageState.motionPollFailures += 1;
+        const delay = Math.min(5000, 900 * 2 ** Math.min(3, imageState.motionPollFailures));
+        document.querySelector("#motion-preview-status").textContent =
+          "Waiting for a motion preview update. The last ready clip remains available.";
+        imageState.motionPollTimer = window.setTimeout(
+          () => pollMotionPreview(revision, clipId),
+          delay,
+        );
+      }
+    } finally {
+      if (imageState.motionStatusController === controller) {
+        imageState.motionStatusController = null;
+      }
+    }
+  }
+
+  function markMotionPreviewStale(announce = true) {
+    updateMotionWindowSummary();
+    const currentSignature = motionPreviewSignature();
+    const readyStale =
+      imageState.motionReadyClipId &&
+      currentSignature &&
+      currentSignature !== imageState.motionReadySignature;
+    const activeStale =
+      imageState.motionActiveClipId &&
+      currentSignature &&
+      currentSignature !== imageState.motionActiveSignature;
+    if (!readyStale && !activeStale) {
+      return;
+    }
+    const controls = document.querySelector("#motion-preview-controls");
+    controls.dataset.state = "stale";
+    document.querySelector("#motion-preview-badge").textContent = "Out of date";
+    const action = document.querySelector("#create-motion-preview");
+    action.textContent = "Update motion preview";
+    action.disabled = !imageState.videoSource || !videoRecipeReady();
+    if (announce && imageState.motionPreviewMode === "motion") {
+      announceMotion(`stale-${Date.now()}`, "Motion preview is out of date.");
+    }
+  }
+
+  async function createMotionPreview() {
+    const source = imageState.videoSource;
+    if (!source || !videoRecipeReady()) {
+      return;
+    }
+    const signature = motionPreviewSignature();
+    if (!signature) {
+      return;
+    }
+    const previousActive = imageState.motionActiveClipId;
+    stopMotionPolling();
+    imageState.motionPreviewController?.abort();
+    if (previousActive) {
+      fetch(`/api/motion-preview-clips/${encodeURIComponent(previousActive)}/cancel`, {
+        method: "POST",
+      }).catch(() => {});
+    }
+    const controller = new AbortController();
+    imageState.motionPreviewController = controller;
+    const revision = ++imageState.motionPreviewRevision;
+    imageState.motionActiveSignature = signature;
+    imageState.motionCreateRequestCount += 1;
+    const action = document.querySelector("#create-motion-preview");
+    action.disabled = true;
+    document.querySelector("#cancel-motion-preview").hidden = false;
+    document.querySelector("#motion-preview-progress").hidden = false;
+    document.querySelector("#motion-preview-status").textContent =
+      "Submitting bounded motion preview…";
+    try {
+      const {beforeSeconds, afterSeconds} = motionWindowValues();
+      const response = await fetch(
+        `/api/video-sources/${encodeURIComponent(source.sourceId)}/preview-clips`,
+        {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            contractVersion: 1,
+            recipe: buildRecipe(),
+            timestampSeconds: Number(document.querySelector("#video-preview-time").value),
+            beforeSeconds,
+            afterSeconds,
+          }),
+          signal: controller.signal,
+        },
+      );
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, "Motion preview could not be created."));
+      }
+      const status = await response.json();
+      if (revision !== imageState.motionPreviewRevision) {
+        return;
+      }
+      imageState.motionActiveClipId = status.previewClipId;
+      renderMotionStatus(status, revision);
+      if (!["ready", "failed", "canceled", "expired"].includes(status.state)) {
+        imageState.motionPollTimer = window.setTimeout(
+          () => pollMotionPreview(revision, status.previewClipId),
+          650,
+        );
+      }
+    } catch (error) {
+      if (error.name !== "AbortError" && revision === imageState.motionPreviewRevision) {
+        const fallback = {
+          previewClipId: imageState.motionActiveClipId || "unavailable",
+          state: "failed",
+          phase: "failed",
+          progress: 0,
+          error: {message: error.message},
+        };
+        imageState.motionActiveClipId = fallback.previewClipId;
+        renderMotionStatus(fallback, revision);
+      }
+    } finally {
+      if (imageState.motionPreviewController === controller) {
+        imageState.motionPreviewController = null;
+      }
+    }
+  }
+
+  async function cancelMotionPreview() {
+    const clipId = imageState.motionActiveClipId;
+    if (!clipId) {
+      return;
+    }
+    document.querySelector("#cancel-motion-preview").disabled = true;
+    try {
+      const response = await fetch(
+        `/api/motion-preview-clips/${encodeURIComponent(clipId)}/cancel`,
+        {method: "POST"},
+      );
+      if (!response.ok && response.status !== 409) {
+        throw new Error(await errorMessage(response, "Motion preview could not be canceled."));
+      }
+      const status = response.status === 409 ? null : await response.json();
+      if (status) {
+        renderMotionStatus(status, imageState.motionPreviewRevision);
+      }
+    } finally {
+      document.querySelector("#cancel-motion-preview").disabled = false;
+    }
+  }
+
+  function clearMotionPreview({deleteRemote = false} = {}) {
+    const clipIds = new Set(
+      [imageState.motionActiveClipId, imageState.motionReadyClipId].filter(Boolean),
+    );
+    stopMotionPolling();
+    imageState.motionPreviewController?.abort();
+    imageState.motionPreviewController = null;
+    imageState.motionPreviewRevision += 1;
+    if (deleteRemote) {
+      for (const clipId of clipIds) {
+        fetch(`/api/motion-preview-clips/${encodeURIComponent(clipId)}`, {
+          method: "DELETE",
+        }).catch(() => {});
+      }
+    }
+    Object.assign(imageState, {
+      motionActiveClipId: null,
+      motionActiveSignature: null,
+      motionReadyClipId: null,
+      motionReadySignature: null,
+      motionLastStatus: null,
+      motionLastAnnouncedPhase: null,
+    });
+    const video = document.querySelector("#motion-preview-video");
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    document.querySelector("#motion-preview-controls").dataset.state = "empty";
+    document.querySelector("#motion-preview-badge").textContent = "Not generated";
+    document.querySelector("#motion-preview-progress").hidden = true;
+    document.querySelector("#motion-preview-details").hidden = true;
+    document.querySelector("#create-motion-preview").textContent = "Preview motion";
+    document.querySelector("#cancel-motion-preview").hidden = true;
+    setMotionMode(imageState.motionPreviewMode);
+    updateMotionWindowSummary();
   }
 
   function formatScheduleTime(seconds) {
@@ -1488,6 +1957,7 @@
   }
 
   function scheduleTemporalRefresh() {
+    markMotionPreviewStale();
     updateTemporalVisibility();
     updateBasicDurationContexts();
     schedulePreview();
@@ -1513,6 +1983,7 @@
       ? `Jumped to the next scheduled glitch at ${selected.startSeconds.toFixed(2)} seconds.`
       : `Wrapped to the first scheduled glitch at ${selected.startSeconds.toFixed(2)} seconds.`;
     requestVideoPreview();
+    markMotionPreviewStale();
   }
 
   function regeneratePatterns() {
@@ -1527,6 +1998,7 @@
     }
     document.querySelector("#pattern-status").textContent =
       `All stochastic effect patterns regenerated with seed ${imageState.seed}.`;
+    markMotionPreviewStale();
     requestEffectSchedule();
     requestVideoPreview();
   }
@@ -2004,7 +2476,30 @@
   exportButton.addEventListener("click", exportImage);
   newImageButton.addEventListener("click", resetImageWorkspace);
   document.querySelector("#process-full").addEventListener("click", processFullVideo);
-  document.querySelector("#video-preview-time").addEventListener("input", schedulePreview);
+  document.querySelector("#video-preview-time").addEventListener("input", () => {
+    schedulePreview();
+    markMotionPreviewStale();
+  });
+  document.querySelector("#still-preview-mode").addEventListener("click", () => {
+    setMotionMode("still");
+  });
+  document.querySelector("#motion-preview-mode").addEventListener("click", () => {
+    setMotionMode("motion");
+  });
+  document.querySelector("#create-motion-preview").addEventListener("click", createMotionPreview);
+  document.querySelector("#cancel-motion-preview").addEventListener("click", cancelMotionPreview);
+  for (const control of document.querySelectorAll("#motion-before, #motion-after")) {
+    control.addEventListener("change", () => {
+      updateMotionWindowSummary();
+      markMotionPreviewStale();
+    });
+  }
+  document.querySelector("#motion-preview-video").addEventListener("error", () => {
+    if (imageState.motionReadyClipId) {
+      document.querySelector("#motion-preview-status").textContent =
+        "The motion preview could not be played. Generate it again or use the still preview.";
+    }
+  });
   document.querySelector("#jump-next-glitch").addEventListener("click", nextScheduledEvent);
   document.querySelector("#regenerate-patterns").addEventListener("click", regeneratePatterns);
   document.querySelector("#retry-effect-metadata").addEventListener("click", () => {
@@ -2049,6 +2544,7 @@
   document.querySelector("#cancel-preview").addEventListener("click", () => {
     stopVideoPolling();
     releaseVideoPreview();
+    clearMotionPreview({deleteRemote: true});
     imageState.videoPollRevision += 1;
     imageState.videoJobId = null;
     imageState.videoSource = null;
@@ -2080,12 +2576,16 @@
     metrics: () => ({
       metadataRequests: imageState.metadataRequestCount,
       resolverRequests: imageState.resolverRequestCount,
+      motionCreateRequests: imageState.motionCreateRequestCount,
+      motionStatusRequests: imageState.motionStatusRequestCount,
       selections: imageState.selectionCount,
       ...imageState.performanceMarks,
     }),
   };
   window.addEventListener("pagehide", () => {
     stopVideoPolling();
+    stopMotionPolling();
+    imageState.motionPreviewController?.abort();
     releaseVideoPreview();
     imageState.scheduleController?.abort();
     for (const controller of imageState.basicControllers.values()) {
