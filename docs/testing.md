@@ -101,3 +101,15 @@ one-hour 60 fps synthetic schedule containing 5,810 events compiled in 60.33 ms.
 These are diagnostic measurements, not platform guarantees; bounded event
 counts, one compile per job, binary-search lookup, and inactive-operation
 skipping are the enforced properties.
+# Progressive-control validation
+
+Resolver matrices cover all eight effects at Basic Intensity 0, 25, 50, 75, and 100.
+Round-trip inference, custom fields, duration bounds, strict APIs, metadata, accessibility,
+responsive layout, seed regeneration, schedule refresh, and existing Recipe v1/v2
+regressions are covered. Benchmarks resolve and infer all eight profiles 10,000 times.
+
+On the PR development machine, 80,000 individual resolutions completed in 4.454 seconds
+(55.676 µs per effect; 0.445 ms per batch of eight). After bounded candidate-cache warmup,
+80,000 inferences completed in 20.133 seconds (251.658 µs per effect; 2.013 ms per batch of
+eight). Resolution performs no media decoding, FFmpeg work, or schedule compilation, and
+resolved recipes add no render-time overhead.

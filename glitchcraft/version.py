@@ -3,7 +3,7 @@
 APP_ID = "glitchcraft"
 APP_NAME = "GlitchCraft"
 APP_DESCRIPTOR = "Local visual-effects workspace"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.3.1"
 MANIFEST_SCHEMA_VERSION = 2
 RECIPE_SCHEMA_VERSION = 2
 STORAGE_SCHEMA_VERSION = 2

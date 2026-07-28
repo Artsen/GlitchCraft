@@ -62,3 +62,11 @@ active effects. Moving the timestamp never changes the root seed or schedule,
 and the previous valid still remains visible while its replacement loads.
 Manual events are supported by the API contract but do not yet have a full
 editor.
+# Basic video controls
+
+Enabled video effects show Basic Intensity, burst bounds, and a resolved summary before a
+semantic Advanced disclosure. Advanced edits become Custom until explicitly reset.
+Regenerating changes the shared root seed, not the source or effect fields. Schedule and
+still-preview requests remain abortable and revision guarded; the previous valid preview
+and schedule remain visible while replacements arrive. Jump-to-next uses inspected events
+and does not change the seed or schedule.

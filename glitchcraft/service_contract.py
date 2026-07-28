@@ -5,7 +5,8 @@ from __future__ import annotations
 import shutil
 from typing import Any
 
-from glitchcraft.effects.registry import EFFECT_REGISTRY
+from glitchcraft.contracts.progressive import BASIC_EFFECT_PROFILE_VERSION
+from glitchcraft.effects.registry import BASIC_CONTROL_PROFILES, EFFECT_REGISTRY
 from glitchcraft.media.image_io import SUPPORTED_IMAGE_FORMATS
 
 CAPABILITY_SLUGS = (
@@ -27,6 +28,10 @@ CAPABILITY_SLUGS = (
     "timestamp-video-preview",
     "audio-preserving-video-export",
     "http-range-video-streaming",
+    "progressive-effect-controls",
+    "basic-effect-intensity",
+    "effect-burst-range",
+    "effect-pattern-regeneration",
 )
 SUPPORTED_VIDEO_EXTENSIONS = ("avi", "mkv", "mov", "mp4")
 
@@ -59,6 +64,7 @@ def effect_metadata() -> list[dict[str, Any]]:
             "stochastic": definition.stochastic,
             "temporalSupport": True,
             "intensityScaling": definition.intensity_scaling,
+            "basicControls": _basic_profile_metadata(definition.type),
             "naturalVideoDefaults": {
                 "timing": definition.temporal_defaults.timing.model_dump(
                     by_alias=True, mode="json"
@@ -81,6 +87,50 @@ def effect_metadata() -> list[dict[str, Any]]:
         }
         for definition in EFFECT_REGISTRY.values()
     ]
+
+
+def _basic_profile_metadata(effect_type: Any) -> dict[str, Any]:
+    profile = BASIC_CONTROL_PROFILES[effect_type]
+    return {
+        "supported": profile.supported,
+        "profileVersion": BASIC_EFFECT_PROFILE_VERSION,
+        "defaultIntensity": profile.default_intensity,
+        "intensityRange": {"minimum": 0, "maximum": 100},
+        "defaultDurationFrames": {
+            "minimum": profile.default_duration_frames[0],
+            "maximum": profile.default_duration_frames[1],
+        },
+        "allowedDurationFrames": {
+            "minimum": profile.allowed_duration_frames[0],
+            "maximum": profile.allowed_duration_frames[1],
+        },
+        "strengthRange": {
+            "minimum": profile.strength_range[0],
+            "maximum": profile.strength_range[1],
+        },
+        "frequencyRange": (
+            {
+                "minimum": profile.frequency_range[0],
+                "maximum": profile.frequency_range[1],
+            }
+            if profile.frequency_range
+            else None
+        ),
+        "timingMode": profile.timing_mode,
+        "intensityLabel": profile.intensity_label,
+        "intensityHelperText": profile.helper_text,
+        "affects": {
+            "strength": profile.affects_strength,
+            "activity": profile.affects_activity,
+        },
+        "durationUserControllable": profile.duration_user_controllable,
+        "advancedControlsAvailable": True,
+        "envelopeDefaults": profile.envelope.model_dump(by_alias=True, mode="json"),
+        "variationDefaults": {
+            name: specification.model_dump(by_alias=True, mode="json")
+            for name, specification in profile.variation.items()
+        },
+    }
 
 
 def capability_details(
@@ -156,6 +206,10 @@ def capability_details(
                 "deterministic-effect-schedules",
                 "effect-envelopes",
                 "coherent-effect-variation",
+                "progressive-effect-controls",
+                "basic-effect-intensity",
+                "effect-burst-range",
+                "effect-pattern-regeneration",
             )
         ],
         {

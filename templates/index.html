@@ -238,6 +238,28 @@
           </p>
         </div>
         <p id="schedule-status" class="source-metadata" role="status" aria-live="polite"></p>
+        <div class="schedule-actions">
+          <button
+            id="jump-next-glitch"
+            type="button"
+            class="action action-quiet compact-action"
+            disabled
+          >
+            Jump to next scheduled glitch
+          </button>
+          <button
+            id="regenerate-patterns"
+            type="button"
+            class="action action-quiet compact-action"
+            aria-describedby="pattern-help"
+          >
+            Regenerate all effect patterns
+          </button>
+        </div>
+        <p id="pattern-help" class="field-help">
+          Changes the root recipe seed for every stochastic effect without uploading or rendering.
+        </p>
+        <p id="pattern-status" class="quiet-status" role="status" aria-live="polite"></p>
         <details id="schedule-details">
           <summary>View scheduled events</summary>
           <ul id="schedule-events" class="schedule-events"></ul>

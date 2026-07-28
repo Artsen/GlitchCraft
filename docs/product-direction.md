@@ -38,3 +38,9 @@ A future orchestration dashboard may discover and check GlitchCraft, ColorCraft,
 and Web Video Optimizer through related contracts. It is not implemented here
 and cannot launch or remotely control this service. The family-aligned React
 workspace and proposed 5175/4200 frontend/API split are also deferred.
+# Progressive controls milestone
+
+Version 0.3.1 makes the deterministic temporal engine approachable without hiding its exact
+contracts. It is intentionally a focused control-resolution layer in the current Flask and
+JavaScript workspace. A full timeline, draggable events, manual-event UI, presets, React,
+stateful temporal feedback, optical flow, and codec datamoshing remain future work.

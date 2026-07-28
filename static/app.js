@@ -48,6 +48,10 @@
     effectMetadata: new Map(),
     sporadicDefaults: null,
     effectMetadataPromise: null,
+    basicControllers: new Map(),
+    basicTimers: new Map(),
+    applyingBasicResolution: false,
+    lastSchedule: null,
   };
 
   // Kept inspectable while this transitional interface remains in one script.
@@ -172,7 +176,11 @@
         const mode = select.value;
         const value = {mode};
         if (mode === "smooth") {
-          value.periodFrames = Number(select.dataset.periodFrames || 6);
+          value.periodFrames = Number(
+            panel.querySelector(
+              `[data-variation-period="${CSS.escape(select.dataset.variationChannel)}"]`,
+            )?.value || select.dataset.periodFrames || 6,
+          );
         }
         return [select.dataset.variationChannel, value];
       }),
@@ -248,17 +256,267 @@
     return select;
   }
 
+  function basicField(section, effectId, labelText, role, options = {}) {
+    const input = labeledInput(section, effectId, labelText, `basic-${role}`, options);
+    input.dataset.basicRole = role;
+    return input;
+  }
+
+  function setBasicOwnership(panel, ownership, message = "") {
+    panel.dataset.configurationOwnership = ownership;
+    const status = panel.querySelector("[data-basic-status]");
+    const reset = panel.querySelector("[data-reset-basic]");
+    status.textContent =
+      message ||
+      (ownership === "custom" ? "Advanced timing is customized." : "Using Basic-derived settings.");
+    reset.hidden = ownership !== "custom";
+  }
+
+  function applyResolvedSettings(panel, resolved) {
+    imageState.applyingBasicResolution = true;
+    try {
+      panel.querySelector('[data-temporal-role="intensity"]').value = String(resolved.intensity);
+      panel.querySelector('[data-temporal-role="mode"]').value = resolved.timing.mode;
+      panel.querySelector('[data-temporal-role="start"]').value = String(
+        resolved.timing.startSeconds ?? 0,
+      );
+      panel.querySelector('[data-temporal-role="end"]').value =
+        resolved.timing.endSeconds ?? "";
+      if (resolved.timing.mode === "sporadic") {
+        const values = {
+          frequency: resolved.timing.frequencyPerMinute,
+          "minimum-duration": resolved.timing.minimumDurationFrames,
+          "maximum-duration": resolved.timing.maximumDurationFrames,
+          "minimum-cooldown": resolved.timing.minimumCooldownFrames,
+          "maximum-cooldown": resolved.timing.maximumCooldownFrames,
+        };
+        for (const [role, value] of Object.entries(values)) {
+          panel.querySelector(`[data-temporal-role="${role}"]`).value = String(value);
+        }
+      }
+      panel.querySelector('[data-temporal-role="attack"]').value = String(
+        resolved.envelope.attackFrames,
+      );
+      panel.querySelector('[data-temporal-role="release"]').value = String(
+        resolved.envelope.releaseFrames,
+      );
+      panel.querySelector('[data-temporal-role="curve"]').value = resolved.envelope.curve;
+      for (const [channel, specification] of Object.entries(resolved.variation)) {
+        const select = panel.querySelector(`[data-variation-channel="${channel}"]`);
+        if (select) {
+          select.value = specification.mode;
+          select.dataset.periodFrames = String(specification.periodFrames || 6);
+          const period = panel.querySelector(`[data-variation-period="${channel}"]`);
+          if (period) {
+            period.value = String(specification.periodFrames || 6);
+          }
+        }
+      }
+    } finally {
+      imageState.applyingBasicResolution = false;
+    }
+  }
+
+  async function resolveBasicSettings(effectId, {announce = false} = {}) {
+    const panel = temporalPanel(effectId);
+    const metadata = imageState.effectMetadata.get(panel.dataset.effectType);
+    const minimum = Number(panel.querySelector('[data-basic-role="minimum-duration"]').value);
+    const maximum = Number(panel.querySelector('[data-basic-role="maximum-duration"]').value);
+    const validation = panel.querySelector("[data-basic-validation]");
+    if (minimum > maximum) {
+      validation.textContent = "Minimum burst length cannot exceed maximum burst length.";
+      return false;
+    }
+    validation.textContent = "";
+    imageState.basicControllers.get(effectId)?.abort();
+    const controller = new AbortController();
+    imageState.basicControllers.set(effectId, controller);
+    const payload = {
+      contractVersion: 1,
+      effectType: metadata.type,
+      intensity: Number(panel.querySelector('[data-basic-role="intensity-number"]').value),
+      minimumDurationFrames: minimum,
+      maximumDurationFrames: maximum,
+    };
+    try {
+      const response = await fetch("/api/effects/resolve-basic", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, "Basic controls could not be resolved."));
+      }
+      const resolution = await response.json();
+      if (imageState.basicControllers.get(effectId) !== controller) {
+        return false;
+      }
+      applyResolvedSettings(panel, resolution.resolved);
+      panel.querySelector("[data-basic-summary]").textContent = [
+        resolution.summary.label,
+        resolution.summary.frequencyPerMinute === null
+          ? "Continuous activity"
+          : `About ${resolution.summary.frequencyPerMinute} events per minute`,
+        `${minimum}–${maximum} frames${metadata.basicControls.durationUserControllable ? " per burst" : " (used only after choosing burst timing)"}`,
+      ].join(" · ");
+      setBasicOwnership(
+        panel,
+        "basic",
+        announce ? "Basic controls replaced the previous custom settings." : "",
+      );
+      updateTemporalVisibility();
+      return true;
+    } catch (error) {
+      if (error.name !== "AbortError") {
+        validation.textContent = error.message;
+      }
+      return false;
+    } finally {
+      if (imageState.basicControllers.get(effectId) === controller) {
+        imageState.basicControllers.delete(effectId);
+      }
+    }
+  }
+
+  function scheduleBasicResolution(effectId) {
+    window.clearTimeout(imageState.basicTimers.get(effectId));
+    imageState.basicTimers.set(
+      effectId,
+      window.setTimeout(async () => {
+        const panel = temporalPanel(effectId);
+        const wasCustom = panel.dataset.configurationOwnership === "custom";
+        if (await resolveBasicSettings(effectId, {announce: wasCustom})) {
+          scheduleTemporalRefresh();
+        }
+      }, 180),
+    );
+  }
+
+  function markAdvancedCustom(panel) {
+    const effectId = panel.dataset.effectId;
+    window.clearTimeout(imageState.basicTimers.get(effectId));
+    imageState.basicTimers.delete(effectId);
+    imageState.basicControllers.get(effectId)?.abort();
+    imageState.basicControllers.delete(effectId);
+    setBasicOwnership(panel, "custom");
+    panel.querySelector("[data-basic-summary]").textContent =
+      "Custom advanced timing · Exact values are shown below.";
+  }
+
   function installTimingPanel(card, metadata) {
     const effectId = card.dataset.effectId;
     const defaults = metadata.naturalVideoDefaults;
     const timing = defaults.timing;
     const envelope = defaults.envelope;
     const sporadicDefaults = imageState.sporadicDefaults;
+    const container = document.createElement("div");
+    container.className = "temporal-control";
+    container.dataset.effectId = effectId;
+    container.dataset.effectType = metadata.type;
+    container.dataset.configurationOwnership = "basic";
+    const basic = document.createElement("fieldset");
+    basic.className = "basic-effect-controls";
+    const basicLegend = document.createElement("legend");
+    basicLegend.textContent = "Basic controls";
+    const basicGrid = document.createElement("div");
+    basicGrid.className = "basic-control-grid";
+    const intensityRange = basicField(
+      basicGrid,
+      effectId,
+      metadata.basicControls.intensityLabel,
+      "intensity",
+      {
+        type: "range",
+        min: metadata.basicControls.intensityRange.minimum,
+        max: metadata.basicControls.intensityRange.maximum,
+        step: "1",
+        value: metadata.basicControls.defaultIntensity,
+      },
+    );
+    intensityRange.setAttribute(
+      "aria-describedby",
+      `basic-${effectId}-helper basic-${effectId}-status`,
+    );
+    basicField(basicGrid, effectId, "Intensity value", "intensity-number", {
+      min: metadata.basicControls.intensityRange.minimum,
+      max: metadata.basicControls.intensityRange.maximum,
+      step: "1",
+      value: metadata.basicControls.defaultIntensity,
+    });
+    const minimumDuration = basicField(
+      basicGrid,
+      effectId,
+      "Minimum burst length (frames)",
+      "minimum-duration",
+      {
+        min: metadata.basicControls.allowedDurationFrames.minimum,
+        max: metadata.basicControls.allowedDurationFrames.maximum,
+        step: "1",
+        value: metadata.basicControls.defaultDurationFrames.minimum,
+      },
+    );
+    const maximumDuration = basicField(
+      basicGrid,
+      effectId,
+      "Maximum burst length (frames)",
+      "maximum-duration",
+      {
+        min: metadata.basicControls.allowedDurationFrames.minimum,
+        max: metadata.basicControls.allowedDurationFrames.maximum,
+        step: "1",
+        value: metadata.basicControls.defaultDurationFrames.maximum,
+      },
+    );
+    minimumDuration.disabled = maximumDuration.disabled =
+      !metadata.basicControls.durationUserControllable;
+    const helper = document.createElement("p");
+    helper.id = `basic-${effectId}-helper`;
+    helper.className = "field-help";
+    helper.textContent = metadata.basicControls.intensityHelperText;
+    const durationContext = document.createElement("p");
+    durationContext.dataset.durationContext = "";
+    durationContext.className = "field-help";
+    const basicSummary = document.createElement("p");
+    basicSummary.dataset.basicSummary = "";
+    basicSummary.className = "basic-summary";
+    const validation = document.createElement("p");
+    validation.dataset.basicValidation = "";
+    validation.className = "field-error";
+    validation.id = `basic-${effectId}-validation`;
+    validation.setAttribute("role", "alert");
+    minimumDuration.setAttribute("aria-describedby", validation.id);
+    maximumDuration.setAttribute("aria-describedby", validation.id);
+    const ownership = document.createElement("p");
+    ownership.id = `basic-${effectId}-status`;
+    ownership.dataset.basicStatus = "";
+    ownership.className = "quiet-status";
+    ownership.textContent = "Using Basic-derived settings.";
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "action action-quiet compact-action";
+    reset.dataset.resetBasic = "";
+    reset.textContent = "Reset to Basic controls";
+    reset.hidden = true;
+    reset.addEventListener("click", async () => {
+      if (await resolveBasicSettings(effectId, {announce: true})) {
+        scheduleTemporalRefresh();
+      }
+    });
+    basic.append(
+      basicLegend,
+      basicGrid,
+      helper,
+      durationContext,
+      basicSummary,
+      validation,
+      ownership,
+      reset,
+    );
     const details = document.createElement("details");
-    details.className = "temporal-control";
-    details.dataset.effectId = effectId;
+    details.className = "advanced-effect-controls";
     const summary = document.createElement("summary");
-    summary.textContent = "Advanced timing";
+    summary.textContent = "Advanced controls";
     const fieldset = document.createElement("fieldset");
     const legend = document.createElement("legend");
     legend.textContent = `${metadata.name} timing`;
@@ -296,7 +554,7 @@
     labeledInput(sporadic, effectId, "Events per minute", "frequency", {
       min: "0.1",
       max: "120",
-      step: "0.1",
+      step: "any",
       value: timing.frequencyPerMinute ?? sporadicDefaults.frequencyPerMinute,
     });
     labeledInput(sporadic, effectId, "Minimum duration (frames)", "minimum-duration", {
@@ -338,10 +596,10 @@
       step: "1",
       value: envelope.releaseFrames,
     });
-    labeledInput(envelopeFields, effectId, "Maximum intensity", "intensity", {
+    labeledInput(envelopeFields, effectId, "Visual Strength", "intensity", {
       min: "0",
       max: "1",
-      step: "0.05",
+      step: "any",
       value: "1",
     });
     labeledSelect(
@@ -374,14 +632,38 @@
       );
       select.dataset.variationChannel = channelName;
       select.dataset.periodFrames = String(channel.default.periodFrames || 6);
+      if (channel.supportedModes.includes("smooth")) {
+        const period = labeledInput(
+          fieldset,
+          effectId,
+          `${channelName} smooth period (frames)`,
+          `variation-period-${channelName}`,
+          {
+            min: "2",
+            max: "3600",
+            step: "1",
+            value: channel.default.periodFrames || 6,
+          },
+        );
+        period.dataset.variationPeriod = channelName;
+      }
     }
     const help = document.createElement("p");
     help.className = "field-help";
     help.textContent =
       "Durations and cooldowns use decoded frames. Schedules are seeded and repeat after restart.";
     fieldset.append(help);
+    const seed = document.createElement("p");
+    seed.className = "field-help";
+    seed.textContent = "Recipe seed: ";
+    const seedValue = document.createElement("output");
+    seedValue.dataset.recipeSeed = "";
+    seedValue.textContent = imageState.seed ?? "assigned after upload";
+    seed.append(seedValue);
+    fieldset.append(seed);
     details.append(summary, fieldset);
-    card.append(details);
+    container.append(basic, details);
+    card.append(container);
   }
 
   async function loadEffectMetadata() {
@@ -391,6 +673,7 @@
     }
     const payload = await response.json();
     imageState.sporadicDefaults = payload.sporadicControlDefaults;
+    const resolutions = [];
     for (const metadata of payload.effects) {
       imageState.effectMetadata.set(metadata.type, metadata);
       const card = document.querySelector(
@@ -398,8 +681,10 @@
       );
       if (card) {
         installTimingPanel(card, metadata);
+        resolutions.push(resolveBasicSettings(card.dataset.effectId));
       }
     }
+    await Promise.all(resolutions);
     updateTemporalVisibility();
   }
 
@@ -419,6 +704,31 @@
       }
       const end = panel.querySelector('[data-temporal-role="end"]');
       end.required = mode === "range";
+      for (const select of panel.querySelectorAll("[data-variation-channel]")) {
+        const period = panel.querySelector(
+          `[data-variation-period="${CSS.escape(select.dataset.variationChannel)}"]`,
+        );
+        if (period) {
+          period.disabled = select.value !== "smooth";
+          period.closest(".temporal-field").hidden = period.disabled;
+        }
+      }
+    }
+  }
+
+  function updateBasicDurationContexts() {
+    const frameRate = Number(imageState.videoSource?.frameRate || 0);
+    for (const panel of document.querySelectorAll(".temporal-control")) {
+      const minimum = Number(
+        panel.querySelector('[data-basic-role="minimum-duration"]').value,
+      );
+      const maximum = Number(
+        panel.querySelector('[data-basic-role="maximum-duration"]').value,
+      );
+      panel.querySelector("[data-duration-context]").textContent =
+        frameRate > 0
+          ? `${(minimum / frameRate).toFixed(2)}–${(maximum / frameRate).toFixed(2)} seconds at ${frameRate.toFixed(2)} fps`
+          : "Frame durations will be shown in seconds after a video is uploaded.";
     }
   }
 
@@ -656,6 +966,10 @@
       const source = await response.json();
       imageState.videoSource = source;
       imageState.seed = source.seed;
+      for (const output of document.querySelectorAll("[data-recipe-seed]")) {
+        output.textContent = String(source.seed);
+      }
+      updateBasicDurationContexts();
       document.querySelector("#video-source-metadata").textContent =
         `${source.originalName} · ${source.width} × ${source.height} · ` +
         `${source.durationSeconds.toFixed(2)}s · ${source.videoCodec}` +
@@ -714,7 +1028,7 @@
         ? `${activeCount} scheduled ${activeCount === 1 ? "effect" : "effects"} active: ${activeIds
             .map((id) => effectNames[buildRecipeV1().effects.find((effect) => effect.id === id)?.type] || id)
             .join(", ")}.`
-        : "No scheduled effects are active at this preview time.";
+        : "No scheduled effects are active here.";
     } catch (error) {
       if (error.name !== "AbortError" && revision === imageState.videoPreviewRevision) {
         setNotice(error.message, "error");
@@ -742,12 +1056,17 @@
   }
 
   function renderEffectSchedule(schedule) {
+    imageState.lastSchedule = schedule;
     const enabledIds = new Set(
       buildRecipeV1()
         .effects.filter((effect) => effect.enabled)
         .map((effect) => effect.id),
     );
     const effects = schedule.effects.filter((effect) => enabledIds.has(effect.effectId));
+    const [rateNumerator, rateDenominator = 1] = String(schedule.frameRate)
+      .split("/")
+      .map(Number);
+    const frameRate = rateNumerator / rateDenominator;
     const summaries = effects.map((effect) => {
       const name = effectNames[effect.type] || effect.type;
       if (effect.mode === "continuous" || effect.mode === "range") {
@@ -759,9 +1078,11 @@
           : `${name}: inactive in the selected range`;
       }
       const first = effect.events[0];
+      const affectedSeconds =
+        effect.events.reduce((total, event) => total + event.durationFrames, 0) / frameRate;
       return `${name}: ${effect.eventCount} ${effect.eventCount === 1 ? "burst" : "bursts"}${
         first ? `, first at ${formatScheduleTime(first.startSeconds)}` : ""
-      }`;
+      }, about ${affectedSeconds.toFixed(2)}s affected`;
     });
     document.querySelector("#schedule-status").textContent =
       summaries.join(" · ") || "No enabled effects are scheduled.";
@@ -782,6 +1103,9 @@
       }
       eventList.append(item);
     }
+    document.querySelector("#jump-next-glitch").disabled = !effects.some(
+      (effect) => effect.events.length,
+    );
   }
 
   async function requestEffectSchedule() {
@@ -793,7 +1117,11 @@
     const controller = new AbortController();
     const revision = ++imageState.scheduleRevision;
     imageState.scheduleController = controller;
-    document.querySelector("#schedule-status").textContent = "Compiling deterministic schedule…";
+    document.querySelector("#schedule-summary").setAttribute("aria-busy", "true");
+    if (!imageState.lastSchedule) {
+      document.querySelector("#schedule-status").textContent =
+        "Compiling deterministic schedule…";
+    }
     try {
       const response = await fetch(
         `/api/video-sources/${encodeURIComponent(source.sourceId)}/effect-schedule`,
@@ -816,6 +1144,9 @@
         document.querySelector("#schedule-status").textContent = error.message;
       }
     } finally {
+      if (revision === imageState.scheduleRevision) {
+        document.querySelector("#schedule-summary").setAttribute("aria-busy", "false");
+      }
       if (imageState.scheduleController === controller) {
         imageState.scheduleController = null;
       }
@@ -824,11 +1155,46 @@
 
   function scheduleTemporalRefresh() {
     updateTemporalVisibility();
+    updateBasicDurationContexts();
     schedulePreview();
     window.clearTimeout(imageState.scheduleTimer);
     if (imageState.videoSource && currentMode() === "video") {
       imageState.scheduleTimer = window.setTimeout(requestEffectSchedule, 225);
     }
+  }
+
+  function nextScheduledEvent() {
+    const events = (imageState.lastSchedule?.effects || [])
+      .filter((effect) => effect.mode === "sporadic")
+      .flatMap((effect) => effect.events || [])
+      .sort((left, right) => left.startSeconds - right.startSeconds);
+    if (!events.length) {
+      return;
+    }
+    const time = Number(document.querySelector("#video-preview-time").value);
+    const next = events.find((event) => event.startSeconds > time + 0.000001);
+    const selected = next || events[0];
+    document.querySelector("#video-preview-time").value = String(selected.startSeconds);
+    document.querySelector("#preview-active-state").textContent = next
+      ? `Jumped to the next scheduled glitch at ${selected.startSeconds.toFixed(2)} seconds.`
+      : `Wrapped to the first scheduled glitch at ${selected.startSeconds.toFixed(2)} seconds.`;
+    requestVideoPreview();
+  }
+
+  function regeneratePatterns() {
+    const values = new Uint32Array(2);
+    crypto.getRandomValues(values);
+    const generated =
+      (values[0] * 0x200000 + (values[1] >>> 11)) % Number.MAX_SAFE_INTEGER;
+    imageState.seed =
+      generated === imageState.seed ? (generated + 1) % Number.MAX_SAFE_INTEGER : generated;
+    for (const output of document.querySelectorAll("[data-recipe-seed]")) {
+      output.textContent = String(imageState.seed);
+    }
+    document.querySelector("#pattern-status").textContent =
+      `All stochastic effect patterns regenerated with seed ${imageState.seed}.`;
+    requestEffectSchedule();
+    requestVideoPreview();
   }
 
   const effectNames = {
@@ -1219,13 +1585,39 @@
     if (event.target.matches('input[type="range"]')) {
       updateRangeOutputs();
     }
-    if (event.target.closest("#effect-controls")) {
+    const basicRole = event.target.dataset.basicRole;
+    if (basicRole) {
+      const panel = event.target.closest(".temporal-control");
+      if (basicRole === "intensity") {
+        panel.querySelector('[data-basic-role="intensity-number"]').value =
+          event.target.value;
+      } else if (basicRole === "intensity-number") {
+        panel.querySelector('[data-basic-role="intensity"]').value = event.target.value;
+      }
+      scheduleBasicResolution(panel.dataset.effectId);
+    } else if (
+      event.target.matches("[data-temporal-role]") &&
+      !imageState.applyingBasicResolution
+    ) {
+      const panel = event.target.closest(".temporal-control");
+      markAdvancedCustom(panel);
+      scheduleTemporalRefresh();
+    } else if (event.target.closest("#effect-controls")) {
       scheduleTemporalRefresh();
     }
   });
   form.addEventListener("change", (event) => {
     if (event.target.name === "mode") {
       updateMode();
+    } else if (event.target.dataset.basicRole) {
+      scheduleBasicResolution(event.target.closest(".temporal-control").dataset.effectId);
+    } else if (
+      event.target.matches("[data-temporal-role]") &&
+      !imageState.applyingBasicResolution
+    ) {
+      const panel = event.target.closest(".temporal-control");
+      markAdvancedCustom(panel);
+      scheduleTemporalRefresh();
     } else if (event.target.closest("#effect-controls")) {
       scheduleTemporalRefresh();
     }
@@ -1248,6 +1640,8 @@
   newImageButton.addEventListener("click", resetImageWorkspace);
   document.querySelector("#process-full").addEventListener("click", processFullVideo);
   document.querySelector("#video-preview-time").addEventListener("input", schedulePreview);
+  document.querySelector("#jump-next-glitch").addEventListener("click", nextScheduledEvent);
+  document.querySelector("#regenerate-patterns").addEventListener("click", regeneratePatterns);
   document.querySelector("#cancel-processing").addEventListener("click", async () => {
     if (imageState.videoJobId && !imageState.videoCancelPending) {
       imageState.videoCancelPending = true;
@@ -1278,6 +1672,8 @@
     imageState.videoPollRevision += 1;
     imageState.videoJobId = null;
     imageState.videoSource = null;
+    imageState.lastSchedule = null;
+    document.querySelector("#jump-next-glitch").disabled = true;
     fileInput.value = "";
     fileInput.focus();
   });
@@ -1293,6 +1689,9 @@
     stopVideoPolling();
     releaseVideoPreview();
     imageState.scheduleController?.abort();
+    for (const controller of imageState.basicControllers.values()) {
+      controller.abort();
+    }
     window.clearTimeout(imageState.scheduleTimer);
   });
 })();

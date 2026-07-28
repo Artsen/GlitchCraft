@@ -58,3 +58,9 @@ and centralized parameter scaling. This separation keeps routes and the video
 loop free of effect-specific timing rules. Smooth variation derives random
 anchors on demand and is independent of processing order; no mutable global RNG
 or previous-frame buffer exists.
+# Progressive control resolution
+
+The progressive layer is upstream of Recipe v2 validation and temporal compilation:
+strict Basic contract → registry profile → canonical Recipe v2 effect fragment. Reverse
+inference is pure and bounded to 101 candidates. Neither path decodes media or adds render
+overhead. UI ownership and disclosure state are deliberately outside persisted contracts.

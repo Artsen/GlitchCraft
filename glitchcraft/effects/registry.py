@@ -60,6 +60,29 @@ class EffectDefinition:
     intensity_scaling: bool = True
 
 
+@dataclass(frozen=True)
+class BasicControlProfile:
+    """Registry-owned mapping from approachable controls to Recipe v2 fields."""
+
+    default_intensity: int
+    default_duration_frames: tuple[int, int]
+    allowed_duration_frames: tuple[int, int]
+    strength_range: tuple[float, float]
+    timing_mode: str
+    frequency_range: tuple[float, float] | None
+    minimum_cooldown_range: tuple[int, int] | None
+    maximum_cooldown_range: tuple[int, int] | None
+    envelope: EffectEnvelope
+    variation: dict[str, VariationSpec]
+    intensity_label: str
+    helper_text: str
+    affects_strength: bool = True
+    affects_activity: bool = True
+    duration_user_controllable: bool = True
+    supported: bool = True
+    profile_version: int = 1
+
+
 def _definition(
     effect_type: EffectType,
     name: str,
@@ -295,6 +318,131 @@ EFFECT_REGISTRY: dict[EffectType, EffectDefinition] = {
                 PerFrameVariation(mode="perFrame"),
             )
         },
+    ),
+}
+
+
+BASIC_CONTROL_PROFILES: dict[EffectType, BasicControlProfile] = {
+    EffectType.NOISE: BasicControlProfile(
+        35,
+        (6, 18),
+        (1, 3600),
+        (0.08, 1.0),
+        "continuous",
+        None,
+        None,
+        None,
+        EffectEnvelope(),
+        {"detail": PerFrameVariation(mode="perFrame")},
+        "Noise intensity",
+        "Controls noise amount and visual strength while remaining continuous.",
+        affects_activity=False,
+        duration_user_controllable=False,
+    ),
+    EffectType.PIXELATION: BasicControlProfile(
+        35,
+        (24, 60),
+        (1, 3600),
+        (0.2, 0.9),
+        "sporadic",
+        (0.5, 10.0),
+        (150, 20),
+        (420, 80),
+        EffectEnvelope(attack_frames=8, release_frames=12, curve=EnvelopeCurve.EASE_IN_OUT),
+        {},
+        "Pixelation intensity",
+        "Controls block severity and how often pixelation bursts occur.",
+    ),
+    EffectType.HORIZONTAL_GLITCH: BasicControlProfile(
+        40,
+        (6, 18),
+        (1, 3600),
+        (0.2, 1.0),
+        "sporadic",
+        (1.0, 24.0),
+        (120, 8),
+        (360, 30),
+        EffectEnvelope(attack_frames=1, release_frames=5, curve=EnvelopeCurve.EASE_OUT),
+        {
+            "layout": PerEventVariation(mode="perEvent"),
+            "offset": SmoothVariation(mode="smooth", period_frames=6),
+        },
+        "Glitch intensity",
+        "Controls displacement strength and the amount of glitch activity.",
+    ),
+    EffectType.FRAME_SHIFT: BasicControlProfile(
+        30,
+        (2, 8),
+        (1, 3600),
+        (0.15, 0.85),
+        "sporadic",
+        (0.5, 10.0),
+        (180, 15),
+        (480, 80),
+        EffectEnvelope(attack_frames=0, release_frames=2, curve=EnvelopeCurve.EASE_OUT),
+        {"offset": PerEventVariation(mode="perEvent")},
+        "Shift intensity",
+        "Controls translation distance and occasional full-frame shifts.",
+    ),
+    EffectType.COLOR_BLEED: BasicControlProfile(
+        35,
+        (18, 48),
+        (1, 3600),
+        (0.15, 0.9),
+        "sporadic",
+        (1.0, 14.0),
+        (120, 12),
+        (360, 50),
+        EffectEnvelope(attack_frames=6, release_frames=10, curve=EnvelopeCurve.EASE_IN_OUT),
+        {"channels": SmoothVariation(mode="smooth", period_frames=8)},
+        "Color bleed intensity",
+        "Controls channel separation and how often smooth color drift appears.",
+    ),
+    EffectType.SCAN_LINES: BasicControlProfile(
+        30,
+        (6, 18),
+        (1, 3600),
+        (0.1, 0.85),
+        "continuous",
+        None,
+        None,
+        None,
+        EffectEnvelope(),
+        {},
+        "Scan-line intensity",
+        "Controls line darkness while preserving continuous scan lines.",
+        affects_activity=False,
+        duration_user_controllable=False,
+    ),
+    EffectType.STATIC: BasicControlProfile(
+        30,
+        (6, 18),
+        (1, 3600),
+        (0.08, 0.9),
+        "continuous",
+        None,
+        None,
+        None,
+        EffectEnvelope(),
+        {"detail": PerFrameVariation(mode="perFrame")},
+        "Static intensity",
+        "Primarily controls static density and strength on every frame.",
+        affects_activity=False,
+        duration_user_controllable=False,
+    ),
+    EffectType.FLICKER: BasicControlProfile(
+        25,
+        (3, 10),
+        (1, 3600),
+        (0.1, 0.75),
+        "sporadic",
+        (1.0, 18.0),
+        (90, 10),
+        (240, 45),
+        EffectEnvelope(attack_frames=1, release_frames=2, curve=EnvelopeCurve.EASE_OUT),
+        {"level": PerFrameVariation(mode="perFrame")},
+        "Flicker intensity",
+        "Controls pulse brightness and frequency without continuous flashing.",
     ),
 }
 
