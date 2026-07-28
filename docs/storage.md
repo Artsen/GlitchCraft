@@ -1,6 +1,6 @@
 # Persistent media storage
 
-GlitchCraft 0.2.1 uses a configurable managed data root:
+GlitchCraft 0.3.0 uses a configurable managed data root:
 
 ```text
 data/
@@ -58,8 +58,15 @@ diagnostics whose values and granularity may vary by platform.
 
 Video completion installs the final MP4 and marks its job completed in one
 manifest mutation. Intermediate job files remain temporary and are never served.
-Manifest schema remains v2 in application 0.2.1. Telemetry contract v2 adds only
+Manifest schema remains v2 in application 0.3.0. Telemetry contract v2 adds only
 backward-compatible job defaults: a phase, at most 32 durable milestones, a
 terminal timing summary, and coarse last-known frame counters. High-frequency
 FPS, ETA, encoded-time, queue-position, and stale calculations are runtime-only
 and never cause per-frame manifest writes.
+
+Manifest-v2 recipe fields are independently discriminated and may contain
+Recipe v1 or Recipe v2. Existing Recipe v1 JSON validates directly and is not
+migrated or rewritten. Recipe v2 jobs and outputs retain timing, envelope,
+intensity, and variation configuration, but not compiled events or runtime RNG
+state. Schedule compilation after restart is deterministic and does not add
+per-frame persistence.

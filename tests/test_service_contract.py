@@ -63,7 +63,8 @@ def test_metadata_is_request_derived_redacted_and_truthful(client, app) -> None:
         "localOnly": True,
     }
     assert payload["storageSchemaVersion"] == 2
-    assert payload["recipeSchemaVersion"] == 1
+    assert payload["recipeSchemaVersion"] == 2
+    assert payload["supportedRecipeSchemaVersions"] == [1, 2]
     assert payload["videoJobSchemaVersion"] == 2
     assert payload["videoJobs"]["pollingModel"] == "client-polling"
     assert payload["videoJobs"]["runtimeUpdateFrequencyHz"] == 4

@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from glitchcraft.contracts.effects import Recipe
+from glitchcraft.contracts.effects import Recipe, RecipeDocument
 from glitchcraft.jobs.telemetry import (
     VideoJobMilestone,
     VideoJobPhase,
@@ -233,7 +233,7 @@ class VideoOutputRecord(StorageModel):
     has_audio: bool
     audio_codec: Literal["aac"] | None = None
     file_size: Annotated[int, Field(ge=1)]
-    recipe: Recipe
+    recipe: RecipeDocument
     created_at: datetime
 
     @field_validator("stored_name")
@@ -316,7 +316,7 @@ class VideoJobRecord(StorageModel):
     id: OpaqueId
     source_id: OpaqueId
     output_id: OpaqueId | None = None
-    recipe: Recipe
+    recipe: RecipeDocument
     audio_mode: AudioMode = AudioMode.PRESERVE
     state: VideoJobState = VideoJobState.QUEUED
     phase: VideoJobPhase = VideoJobPhase.WAITING

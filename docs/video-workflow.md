@@ -48,3 +48,17 @@ to constant frame rate. Only the first audio stream is preserved. Subtitles,
 chapters, attachments, multiple audio tracks, and hardware encoding are not
 preserved or implemented. Detailed delivery optimization remains the
 responsibility of Web Video Optimizer.
+
+Video mode now builds Recipe v2 from `/api/effects` registry metadata. Advanced
+timing disclosures appear only for enabled video effects and expose continuous,
+range, and sporadic modes, bounds, frequency, duration, cooldown, attack,
+release, curve, maximum intensity, and supported variation choices. Image mode
+continues to build Recipe v1.
+
+Schedule and preview requests are debounced independently, abort obsolete
+requests, and reject stale revisions. The schedule summary shows bounded event
+locations. Preview headers report the actual rationally selected frame and
+active effects. Moving the timestamp never changes the root seed or schedule,
+and the previous valid still remains visible while its replacement loads.
+Manual events are supported by the API contract but do not yet have a full
+editor.

@@ -16,7 +16,7 @@ from threading import RLock
 
 from pydantic import ValidationError
 
-from glitchcraft.contracts.effects import Recipe
+from glitchcraft.contracts.effects import Recipe, RecipeDocument
 from glitchcraft.jobs.telemetry import (
     VideoJobMilestone,
     VideoJobPhase,
@@ -738,7 +738,7 @@ class MediaAssetRepository:
                 self._leases[key] = max(0, self._leases.get(key, 1) - 1)
 
     def create_video_job(
-        self, *, source_id: str, recipe: Recipe, audio_mode: str
+        self, *, source_id: str, recipe: RecipeDocument, audio_mode: str
     ) -> VideoJobRecord:
         with self._lock:
             self.get_video_source(source_id)

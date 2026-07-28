@@ -62,7 +62,7 @@
           <legend>Effect controls</legend>
 
           <div class="control-grid">
-            <div class="control-card">
+            <div class="control-card" data-effect-type="noise" data-effect-id="legacy-noise">
               <div class="control-label">
                 <label for="amount">Noise amount</label>
                 <output id="amount-value" for="amount">10%</output>
@@ -81,7 +81,7 @@
               </label>
             </div>
 
-            <div class="control-card">
+            <div class="control-card" data-effect-type="pixelation" data-effect-id="legacy-pixelation">
               <div class="control-label">
                 <label for="pixel_size">Pixel size</label>
                 <output id="pixel_size-value" for="pixel_size">1 px</output>
@@ -90,7 +90,7 @@
               <p class="field-help">A value of 1 leaves the image unpixelated.</p>
             </div>
 
-            <div class="control-card">
+            <div class="control-card" data-effect-type="horizontal_glitch" data-effect-id="legacy-horizontal-glitch">
               <label class="check-control" for="glitch">
                 <input type="checkbox" id="glitch" name="glitch">
                 <span>Horizontal glitch</span>
@@ -103,7 +103,7 @@
               </div>
             </div>
 
-            <div class="control-card">
+            <div class="control-card" data-effect-type="frame_shift" data-effect-id="legacy-distortion">
               <label class="check-control" for="distortion">
                 <input type="checkbox" id="distortion" name="distortion">
                 <span>Frame shift</span>
@@ -116,7 +116,7 @@
               </div>
             </div>
 
-            <div class="control-card">
+            <div class="control-card" data-effect-type="color_bleed" data-effect-id="legacy-color-bleed">
               <label class="check-control" for="color_bleed">
                 <input type="checkbox" id="color_bleed" name="color_bleed">
                 <span>Color bleeding</span>
@@ -127,7 +127,7 @@
               </div>
             </div>
 
-            <div class="control-card">
+            <div class="control-card" data-effect-type="scan_lines" data-effect-id="legacy-scan-lines">
               <label class="check-control" for="scan_lines">
                 <input type="checkbox" id="scan_lines" name="scan_lines">
                 <span>Horizontal scan lines</span>
@@ -140,7 +140,7 @@
               </div>
             </div>
 
-            <div class="control-card">
+            <div class="control-card" data-effect-type="static" data-effect-id="legacy-static">
               <label class="check-control" for="static">
                 <input type="checkbox" id="static" name="static">
                 <span>Static</span>
@@ -151,7 +151,7 @@
               </div>
             </div>
 
-            <div class="control-card">
+            <div class="control-card" data-effect-type="flicker" data-effect-id="legacy-flicker">
               <label class="check-control" for="flicker">
                 <input type="checkbox" id="flicker" name="flicker">
                 <span>Flicker</span>
@@ -227,6 +227,22 @@
         <label for="video-preview-time">Preview time (seconds)</label>
         <input id="video-preview-time" type="number" min="0" step="0.1" value="0">
       </div>
+      <section id="schedule-summary" class="schedule-summary" aria-labelledby="schedule-heading">
+        <div class="section-heading">
+          <div>
+            <p class="step-label">Deterministic schedule</p>
+            <h3 id="schedule-heading">Effect timing</h3>
+          </div>
+          <p id="preview-active-state" class="quiet-status" role="status" aria-live="polite">
+            Timing will appear after the source is ready.
+          </p>
+        </div>
+        <p id="schedule-status" class="source-metadata" role="status" aria-live="polite"></p>
+        <details id="schedule-details">
+          <summary>View scheduled events</summary>
+          <ul id="schedule-events" class="schedule-events"></ul>
+        </details>
+      </section>
       <div class="image-stage video-preview-stage">
         <img id="preview-image" alt="Processed preview frame from the uploaded video">
       </div>

@@ -11,6 +11,10 @@
     "bounded-video-jobs",
     "video-job-cancellation",
     "video-render-telemetry",
+    "temporal-effect-modulation",
+    "deterministic-effect-schedules",
+    "effect-envelopes",
+    "coherent-effect-variation",
     "timestamp-video-preview",
     "audio-preserving-video-export",
     "http-range-video-streaming"
@@ -21,6 +25,7 @@
   },
   "descriptor": "Local visual-effects workspace",
   "endpoints": {
+    "effects": "/api/effects",
     "health": "/health",
     "metadata": "/metadata",
     "readiness": "/ready"
@@ -29,5 +34,5 @@
   "id": "glitchcraft",
   "name": "GlitchCraft",
   "schemaVersion": 1,
-  "version": "0.2.1"
+  "version": "0.3.0"
 }
