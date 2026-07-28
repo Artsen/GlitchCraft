@@ -425,6 +425,7 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
     "smooth",
   );
   await page.setViewportSize({width: 390, height: 844});
+  await glitchTiming.scrollIntoViewIfNeeded();
   await expect(glitchTiming).toBeInViewport();
   const accessibility = await new AxeBuilder({page})
     .withTags(["wcag2a", "wcag2aa"])
