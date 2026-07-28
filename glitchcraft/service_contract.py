@@ -20,6 +20,10 @@ CAPABILITY_SLUGS = (
     "bounded-video-jobs",
     "video-job-cancellation",
     "video-render-telemetry",
+    "temporal-effect-modulation",
+    "deterministic-effect-schedules",
+    "effect-envelopes",
+    "coherent-effect-variation",
     "timestamp-video-preview",
     "audio-preserving-video-export",
     "http-range-video-streaming",
@@ -53,6 +57,27 @@ def effect_metadata() -> list[dict[str, Any]]:
             "name": definition.display_name,
             "mediaTypes": list(definition.media_types),
             "stochastic": definition.stochastic,
+            "temporalSupport": True,
+            "intensityScaling": definition.intensity_scaling,
+            "naturalVideoDefaults": {
+                "timing": definition.temporal_defaults.timing.model_dump(
+                    by_alias=True, mode="json"
+                ),
+                "envelope": definition.temporal_defaults.envelope.model_dump(
+                    by_alias=True, mode="json"
+                ),
+                "variation": {
+                    name: specification.model_dump(by_alias=True, mode="json")
+                    for name, specification in definition.temporal_defaults.variation.items()
+                },
+            },
+            "variationChannels": {
+                name: {
+                    "supportedModes": [mode.value for mode in channel.supported_modes],
+                    "default": channel.default.model_dump(by_alias=True, mode="json"),
+                }
+                for name, channel in definition.variation_channels.items()
+            },
         }
         for definition in EFFECT_REGISTRY.values()
     ]
@@ -119,6 +144,20 @@ def capability_details(
             "available": video_ready and video_manager_running,
             "optional": True,
         },
+        *[
+            {
+                "slug": slug,
+                "exists": True,
+                "available": video_ready,
+                "optional": True,
+            }
+            for slug in (
+                "temporal-effect-modulation",
+                "deterministic-effect-schedules",
+                "effect-envelopes",
+                "coherent-effect-variation",
+            )
+        ],
         {
             "slug": "timestamp-video-preview",
             "exists": True,

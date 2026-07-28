@@ -9,6 +9,7 @@ from contextlib import suppress
 from pathlib import Path
 from threading import Condition, Thread
 
+from glitchcraft.effects.temporal import MediaTimelineContext
 from glitchcraft.errors import ProcessingCanceled, QueueCapacityError
 from glitchcraft.jobs.telemetry import (
     FinalizationProgressSnapshot,
@@ -226,6 +227,11 @@ class VideoJobManager:
                     job.recipe,
                     progress_hook=progress,
                     cancellation_check=canceled,
+                    timeline_context=MediaTimelineContext.from_source(
+                        frame_rate=source.frame_rate,
+                        duration_seconds=source.duration_seconds,
+                        total_frames=source.frame_count,
+                    ),
                 )
                 self.repository.update_video_job(
                     job_id,

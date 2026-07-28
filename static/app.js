@@ -40,6 +40,14 @@
     lastAnnouncedBucket: -1,
     lastAnnouncementAt: 0,
     videoPreviewUrl: null,
+    videoPreviewController: null,
+    videoPreviewRevision: 0,
+    scheduleController: null,
+    scheduleRevision: 0,
+    scheduleTimer: null,
+    effectMetadata: new Map(),
+    sporadicDefaults: null,
+    effectMetadataPromise: null,
   };
 
   // Kept inspectable while this transitional interface remains in one script.
@@ -49,7 +57,7 @@
   const enabled = (name) => form.elements[name].checked;
   const currentMode = () => form.elements.mode.value;
 
-  function buildRecipe() {
+  function buildRecipeV1() {
     return {
       schemaVersion: 1,
       seed: imageState.seed,
@@ -120,6 +128,298 @@
         },
       ],
     };
+  }
+
+  function temporalPanel(effectId) {
+    return document.querySelector(
+      `.temporal-control[data-effect-id="${CSS.escape(effectId)}"]`,
+    );
+  }
+
+  function temporalNumber(panel, role) {
+    const input = panel.querySelector(`[data-temporal-role="${role}"]`);
+    return Number(input.value);
+  }
+
+  function buildEffectTiming(effectId) {
+    const panel = temporalPanel(effectId);
+    const mode = panel.querySelector('[data-temporal-role="mode"]').value;
+    const startSeconds = temporalNumber(panel, "start");
+    const endInput = panel.querySelector('[data-temporal-role="end"]');
+    const endSeconds = endInput.value === "" ? null : Number(endInput.value);
+    if (mode === "range") {
+      return {mode, startSeconds, endSeconds};
+    }
+    if (mode === "sporadic") {
+      return {
+        mode,
+        startSeconds,
+        endSeconds,
+        frequencyPerMinute: temporalNumber(panel, "frequency"),
+        minimumDurationFrames: temporalNumber(panel, "minimum-duration"),
+        maximumDurationFrames: temporalNumber(panel, "maximum-duration"),
+        minimumCooldownFrames: temporalNumber(panel, "minimum-cooldown"),
+        maximumCooldownFrames: temporalNumber(panel, "maximum-cooldown"),
+      };
+    }
+    return {mode: "continuous", startSeconds, endSeconds};
+  }
+
+  function buildEffectVariation(effectId) {
+    const panel = temporalPanel(effectId);
+    return Object.fromEntries(
+      [...panel.querySelectorAll("[data-variation-channel]")].map((select) => {
+        const mode = select.value;
+        const value = {mode};
+        if (mode === "smooth") {
+          value.periodFrames = Number(select.dataset.periodFrames || 6);
+        }
+        return [select.dataset.variationChannel, value];
+      }),
+    );
+  }
+
+  function buildRecipeV2() {
+    const legacy = buildRecipeV1();
+    return {
+      schemaVersion: 2,
+      seed: legacy.seed,
+      effects: legacy.effects.map((effect) => {
+        const panel = temporalPanel(effect.id);
+        return {
+          ...effect,
+          intensity: temporalNumber(panel, "intensity"),
+          timing: buildEffectTiming(effect.id),
+          envelope: {
+            attackFrames: temporalNumber(panel, "attack"),
+            releaseFrames: temporalNumber(panel, "release"),
+            curve: panel.querySelector('[data-temporal-role="curve"]').value,
+          },
+          variation: buildEffectVariation(effect.id),
+        };
+      }),
+    };
+  }
+
+  function buildRecipe() {
+    return currentMode() === "video" ? buildRecipeV2() : buildRecipeV1();
+  }
+
+  function labeledInput(fieldset, effectId, labelText, role, options = {}) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "temporal-field";
+    const id = `temporal-${effectId}-${role}`;
+    const label = document.createElement("label");
+    label.htmlFor = id;
+    label.textContent = labelText;
+    const input = document.createElement("input");
+    input.id = id;
+    input.type = options.type || "number";
+    input.dataset.temporalRole = role;
+    for (const [name, value] of Object.entries(options)) {
+      if (name !== "type" && value !== null && value !== undefined) {
+        input[name] = value;
+      }
+    }
+    wrapper.append(label, input);
+    fieldset.append(wrapper);
+    return input;
+  }
+
+  function labeledSelect(fieldset, effectId, labelText, role, values, selected) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "temporal-field";
+    const id = `temporal-${effectId}-${role}`;
+    const label = document.createElement("label");
+    label.htmlFor = id;
+    label.textContent = labelText;
+    const select = document.createElement("select");
+    select.id = id;
+    select.dataset.temporalRole = role;
+    for (const [value, text] of values) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      option.selected = value === selected;
+      select.append(option);
+    }
+    wrapper.append(label, select);
+    fieldset.append(wrapper);
+    return select;
+  }
+
+  function installTimingPanel(card, metadata) {
+    const effectId = card.dataset.effectId;
+    const defaults = metadata.naturalVideoDefaults;
+    const timing = defaults.timing;
+    const envelope = defaults.envelope;
+    const sporadicDefaults = imageState.sporadicDefaults;
+    const details = document.createElement("details");
+    details.className = "temporal-control";
+    details.dataset.effectId = effectId;
+    const summary = document.createElement("summary");
+    summary.textContent = "Advanced timing";
+    const fieldset = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = `${metadata.name} timing`;
+    fieldset.append(legend);
+    labeledSelect(
+      fieldset,
+      effectId,
+      "Timing mode",
+      "mode",
+      [
+        ["continuous", "Continuous"],
+        ["range", "Selected range"],
+        ["sporadic", "Sporadic bursts"],
+      ],
+      timing.mode,
+    );
+    const bounds = document.createElement("div");
+    bounds.className = "temporal-grid";
+    bounds.dataset.timingGroup = "bounds";
+    fieldset.append(bounds);
+    labeledInput(bounds, effectId, "Start time (seconds)", "start", {
+      min: "0",
+      step: "0.01",
+      value: timing.startSeconds ?? 0,
+    });
+    labeledInput(bounds, effectId, "End time (blank means source end)", "end", {
+      min: "0.01",
+      step: "0.01",
+      value: timing.endSeconds ?? "",
+    });
+    const sporadic = document.createElement("div");
+    sporadic.className = "temporal-grid";
+    sporadic.dataset.timingGroup = "sporadic";
+    fieldset.append(sporadic);
+    labeledInput(sporadic, effectId, "Events per minute", "frequency", {
+      min: "0.1",
+      max: "120",
+      step: "0.1",
+      value: timing.frequencyPerMinute ?? sporadicDefaults.frequencyPerMinute,
+    });
+    labeledInput(sporadic, effectId, "Minimum duration (frames)", "minimum-duration", {
+      min: "1",
+      max: "3600",
+      step: "1",
+      value: timing.minimumDurationFrames ?? sporadicDefaults.minimumDurationFrames,
+    });
+    labeledInput(sporadic, effectId, "Maximum duration (frames)", "maximum-duration", {
+      min: "1",
+      max: "3600",
+      step: "1",
+      value: timing.maximumDurationFrames ?? sporadicDefaults.maximumDurationFrames,
+    });
+    labeledInput(sporadic, effectId, "Minimum cooldown (frames)", "minimum-cooldown", {
+      min: "0",
+      max: "36000",
+      step: "1",
+      value: timing.minimumCooldownFrames ?? sporadicDefaults.minimumCooldownFrames,
+    });
+    labeledInput(sporadic, effectId, "Maximum cooldown (frames)", "maximum-cooldown", {
+      min: "0",
+      max: "36000",
+      step: "1",
+      value: timing.maximumCooldownFrames ?? sporadicDefaults.maximumCooldownFrames,
+    });
+    const envelopeFields = document.createElement("div");
+    envelopeFields.className = "temporal-grid";
+    fieldset.append(envelopeFields);
+    labeledInput(envelopeFields, effectId, "Attack (frames)", "attack", {
+      min: "0",
+      max: "3600",
+      step: "1",
+      value: envelope.attackFrames,
+    });
+    labeledInput(envelopeFields, effectId, "Release (frames)", "release", {
+      min: "0",
+      max: "3600",
+      step: "1",
+      value: envelope.releaseFrames,
+    });
+    labeledInput(envelopeFields, effectId, "Maximum intensity", "intensity", {
+      min: "0",
+      max: "1",
+      step: "0.05",
+      value: "1",
+    });
+    labeledSelect(
+      envelopeFields,
+      effectId,
+      "Envelope curve",
+      "curve",
+      [
+        ["linear", "Linear"],
+        ["easeIn", "Ease in"],
+        ["easeOut", "Ease out"],
+        ["easeInOut", "Ease in/out"],
+        ["sharp", "Sharp"],
+      ],
+      envelope.curve,
+    );
+    for (const [channelName, channel] of Object.entries(metadata.variationChannels)) {
+      const select = labeledSelect(
+        fieldset,
+        effectId,
+        `${channelName} variation`,
+        `variation-${channelName}`,
+        channel.supportedModes.map((mode) => [
+          mode,
+          {perFrame: "Change every frame", perEvent: "Stable for burst", smooth: "Smooth drift"}[
+            mode
+          ],
+        ]),
+        channel.default.mode,
+      );
+      select.dataset.variationChannel = channelName;
+      select.dataset.periodFrames = String(channel.default.periodFrames || 6);
+    }
+    const help = document.createElement("p");
+    help.className = "field-help";
+    help.textContent =
+      "Durations and cooldowns use decoded frames. Schedules are seeded and repeat after restart.";
+    fieldset.append(help);
+    details.append(summary, fieldset);
+    card.append(details);
+  }
+
+  async function loadEffectMetadata() {
+    const response = await fetch("/api/effects");
+    if (!response.ok) {
+      throw new Error("Effect timing metadata could not be loaded.");
+    }
+    const payload = await response.json();
+    imageState.sporadicDefaults = payload.sporadicControlDefaults;
+    for (const metadata of payload.effects) {
+      imageState.effectMetadata.set(metadata.type, metadata);
+      const card = document.querySelector(
+        `.control-card[data-effect-type="${CSS.escape(metadata.type)}"]`,
+      );
+      if (card) {
+        installTimingPanel(card, metadata);
+      }
+    }
+    updateTemporalVisibility();
+  }
+
+  function updateTemporalVisibility() {
+    const effects = buildRecipeV1().effects;
+    for (const effect of effects) {
+      const panel = temporalPanel(effect.id);
+      if (!panel) {
+        continue;
+      }
+      panel.hidden = currentMode() !== "video" || !effect.enabled;
+      const mode = panel.querySelector('[data-temporal-role="mode"]').value;
+      const sporadic = panel.querySelector('[data-timing-group="sporadic"]');
+      sporadic.hidden = mode !== "sporadic";
+      for (const input of sporadic.querySelectorAll("input, select")) {
+        input.disabled = mode !== "sporadic";
+      }
+      const end = panel.querySelector('[data-temporal-role="end"]');
+      end.required = mode === "range";
+    }
   }
 
   function setNotice(message, kind = "status") {
@@ -327,6 +627,7 @@
     if (imageState.sourceId) {
       imageWorkspace.hidden = !imageMode;
     }
+    updateTemporalVisibility();
   }
 
   function updateRangeOutputs() {
@@ -347,6 +648,7 @@
     const body = new FormData();
     body.append("video", file);
     try {
+      await imageState.effectMetadataPromise;
       const response = await fetch("/api/video-sources", {method: "POST", body});
       if (!response.ok) {
         throw new Error(await errorMessage(response, "The video could not be uploaded."));
@@ -361,6 +663,7 @@
       const timeInput = document.querySelector("#video-preview-time");
       timeInput.max = String(Math.max(0, source.durationSeconds - 0.001));
       document.querySelector("#preview-section").hidden = false;
+      await requestEffectSchedule();
       await requestVideoPreview();
       setNotice("");
     } catch (error) {
@@ -376,6 +679,10 @@
     if (!source) {
       return;
     }
+    imageState.videoPreviewController?.abort();
+    const controller = new AbortController();
+    const revision = ++imageState.videoPreviewRevision;
+    imageState.videoPreviewController = controller;
     try {
       const response = await fetch(
         `/api/video-sources/${encodeURIComponent(source.sourceId)}/preview`,
@@ -386,24 +693,141 @@
             recipe: buildRecipe(),
             timestampSeconds: Number(document.querySelector("#video-preview-time").value),
           }),
+          signal: controller.signal,
         },
       );
       if (!response.ok) {
         throw new Error(await errorMessage(response, "Video preview failed."));
       }
       const blob = await response.blob();
+      if (revision !== imageState.videoPreviewRevision) {
+        return;
+      }
       releaseVideoPreview();
       imageState.videoPreviewUrl = URL.createObjectURL(blob);
       document.querySelector("#preview-image").src = imageState.videoPreviewUrl;
+      const activeCount = Number(response.headers.get("X-GlitchCraft-Active-Effect-Count") || 0);
+      const activeIds = (response.headers.get("X-GlitchCraft-Active-Effect-Ids") || "")
+        .split(",")
+        .filter(Boolean);
+      document.querySelector("#preview-active-state").textContent = activeCount
+        ? `${activeCount} scheduled ${activeCount === 1 ? "effect" : "effects"} active: ${activeIds
+            .map((id) => effectNames[buildRecipeV1().effects.find((effect) => effect.id === id)?.type] || id)
+            .join(", ")}.`
+        : "No scheduled effects are active at this preview time.";
     } catch (error) {
-      setNotice(error.message, "error");
+      if (error.name !== "AbortError" && revision === imageState.videoPreviewRevision) {
+        setNotice(error.message, "error");
+      }
+    } finally {
+      if (imageState.videoPreviewController === controller) {
+        imageState.videoPreviewController = null;
+      }
     }
   }
 
   function releaseVideoPreview() {
+    imageState.videoPreviewController?.abort();
+    imageState.videoPreviewController = null;
     if (imageState.videoPreviewUrl) {
       URL.revokeObjectURL(imageState.videoPreviewUrl);
       imageState.videoPreviewUrl = null;
+    }
+  }
+
+  function formatScheduleTime(seconds) {
+    const whole = Math.max(0, Math.floor(seconds));
+    const minutes = Math.floor(whole / 60);
+    return `${String(minutes).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
+  }
+
+  function renderEffectSchedule(schedule) {
+    const enabledIds = new Set(
+      buildRecipeV1()
+        .effects.filter((effect) => effect.enabled)
+        .map((effect) => effect.id),
+    );
+    const effects = schedule.effects.filter((effect) => enabledIds.has(effect.effectId));
+    const summaries = effects.map((effect) => {
+      const name = effectNames[effect.type] || effect.type;
+      if (effect.mode === "continuous" || effect.mode === "range") {
+        const first = effect.events[0];
+        return first
+          ? `${name}: continuous ${formatScheduleTime(first.startSeconds)}–${formatScheduleTime(
+              first.endSeconds,
+            )}`
+          : `${name}: inactive in the selected range`;
+      }
+      const first = effect.events[0];
+      return `${name}: ${effect.eventCount} ${effect.eventCount === 1 ? "burst" : "bursts"}${
+        first ? `, first at ${formatScheduleTime(first.startSeconds)}` : ""
+      }`;
+    });
+    document.querySelector("#schedule-status").textContent =
+      summaries.join(" · ") || "No enabled effects are scheduled.";
+    const eventList = document.querySelector("#schedule-events");
+    eventList.replaceChildren();
+    for (const effect of effects) {
+      const item = document.createElement("li");
+      const name = effectNames[effect.type] || effect.type;
+      const times = effect.events
+        .slice(0, 12)
+        .map(
+          (event) =>
+            `${formatScheduleTime(event.startSeconds)} (${event.durationFrames} frames)`,
+        );
+      item.textContent = `${name}: ${times.join(", ") || "no events"}`;
+      if (effect.truncated) {
+        item.textContent += " (additional events omitted)";
+      }
+      eventList.append(item);
+    }
+  }
+
+  async function requestEffectSchedule() {
+    const source = imageState.videoSource;
+    if (!source || currentMode() !== "video") {
+      return;
+    }
+    imageState.scheduleController?.abort();
+    const controller = new AbortController();
+    const revision = ++imageState.scheduleRevision;
+    imageState.scheduleController = controller;
+    document.querySelector("#schedule-status").textContent = "Compiling deterministic schedule…";
+    try {
+      const response = await fetch(
+        `/api/video-sources/${encodeURIComponent(source.sourceId)}/effect-schedule`,
+        {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({recipe: buildRecipeV2()}),
+          signal: controller.signal,
+        },
+      );
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, "The effect schedule is invalid."));
+      }
+      const schedule = await response.json();
+      if (revision === imageState.scheduleRevision) {
+        renderEffectSchedule(schedule);
+      }
+    } catch (error) {
+      if (error.name !== "AbortError" && revision === imageState.scheduleRevision) {
+        document.querySelector("#schedule-status").textContent = error.message;
+      }
+    } finally {
+      if (imageState.scheduleController === controller) {
+        imageState.scheduleController = null;
+      }
+    }
+  }
+
+  function scheduleTemporalRefresh() {
+    updateTemporalVisibility();
+    schedulePreview();
+    window.clearTimeout(imageState.scheduleTimer);
+    if (imageState.videoSource && currentMode() === "video") {
+      imageState.scheduleTimer = window.setTimeout(requestEffectSchedule, 225);
     }
   }
 
@@ -796,14 +1220,14 @@
       updateRangeOutputs();
     }
     if (event.target.closest("#effect-controls")) {
-      schedulePreview();
+      scheduleTemporalRefresh();
     }
   });
   form.addEventListener("change", (event) => {
     if (event.target.name === "mode") {
       updateMode();
     } else if (event.target.closest("#effect-controls")) {
-      schedulePreview();
+      scheduleTemporalRefresh();
     }
   });
 
@@ -813,6 +1237,10 @@
   toggleSubControls("scan_lines", "#scan_lines-params");
   toggleSubControls("static", "#static-params");
   toggleSubControls("flicker", "#flicker-params");
+  imageState.effectMetadataPromise = loadEffectMetadata().catch((error) => {
+    setNotice(error.message, "error");
+    throw error;
+  });
   updateRangeOutputs();
   updateMode();
 
@@ -864,5 +1292,7 @@
   window.addEventListener("pagehide", () => {
     stopVideoPolling();
     releaseVideoPreview();
+    imageState.scheduleController?.abort();
+    window.clearTimeout(imageState.scheduleTimer);
   });
 })();

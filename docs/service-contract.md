@@ -40,10 +40,24 @@ state. Readiness reports queue capacity, worker concurrency, manifest migration
 or reconciliation state, and both required video tools. Saved recipe management,
 WVO handoff, authentication, and a visible library interface are deferred.
 
-Application version 0.2.1 advertises video-job contract v2 and the
+Application version 0.3.0 advertises video-job contract v2 and the
 `video-render-telemetry` capability. `/metadata` publishes supported phase
 codes, the client-polling model, a four-Hz runtime update target, FFmpeg
 program-progress support, and redacted queue totals. The capability is available
 only when persistent video processing and its manager are available. Discovery
 never exposes sample buffers, thread names, executable paths, or raw process
 output.
+
+The current recipe schema is 2 and supported recipe schemas are `[1, 2]`.
+Manifest and storage schemas remain 2. `GET /api/effects` returns registry-owned
+temporal defaults, envelope support, intensity scaling, and named variation
+channels. `POST /api/video-sources/{sourceId}/effect-schedule` accepts Recipe v2
+and returns a bounded redacted schedule. Preview responses expose only safe
+actual-frame and active-effect headers.
+
+Temporal capability slugs are `temporal-effect-modulation`,
+`deterministic-effect-schedules`, `effect-envelopes`, and
+`coherent-effect-variation`. Metadata lists continuous, range, sporadic, and
+events timing; all five envelope curves; and per-frame, per-event, and smooth
+variation. It does not claim feedback, optical flow, datamoshing, keyframes, or
+timeline editing.

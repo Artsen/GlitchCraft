@@ -24,13 +24,14 @@ from pydantic import ValidationError
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
-from glitchcraft.contracts.effects import MAX_SEED, Recipe
+from glitchcraft.contracts.effects import MAX_SEED, Recipe, RecipeDocument, RecipeV2
 from glitchcraft.contracts.image_workflow import ImageRecipeRequest, ImageSourceOptions
 from glitchcraft.contracts.legacy import FullVideoRequest, LegacyParameters, UploadMode
 from glitchcraft.effects.engine import apply_effect_stack
-from glitchcraft.effects.registry import EFFECT_REGISTRY
+from glitchcraft.effects.registry import EFFECT_REGISTRY, SPORADIC_CONTROL_DEFAULTS
+from glitchcraft.effects.temporal import MediaTimelineContext, compile_recipe
 from glitchcraft.errors import ExternalToolError, GlitchCraftError, QueueCapacityError
-from glitchcraft.jobs.contracts import VideoJobRequest, VideoPreviewRequest
+from glitchcraft.jobs.contracts import EffectScheduleRequest, VideoJobRequest, VideoPreviewRequest
 from glitchcraft.jobs.manager import VideoJobManager
 from glitchcraft.jobs.telemetry import FrameProgressSnapshot, VideoJobPhase
 from glitchcraft.media.ffmpeg import reencode_for_browser
@@ -284,6 +285,7 @@ def _video_output_json(output: VideoOutputRecord) -> dict[str, Any]:
         "streamUrl": url_for("glitchcraft.serve_video_output", output_id=output.id),
         "downloadUrl": url_for("glitchcraft.download_video_output", output_id=output.id),
         "recipe": output.recipe.model_dump(mode="json", by_alias=True),
+        "recipeVersion": output.recipe.schema_version,
     }
 
 
@@ -300,6 +302,7 @@ def _video_job_json(job: VideoJobRecord, *, full_telemetry: bool = True) -> dict
         "audioMode": job.audio_mode,
         "seed": job.recipe.seed,
         "recipe": job.recipe.model_dump(mode="json", by_alias=True),
+        "recipeVersion": job.recipe.schema_version,
         "recoveredAfterRestart": job.recovered_after_restart,
         "cancellationRequested": job.cancellation_requested,
         "createdAt": job.created_at.isoformat().replace("+00:00", "Z"),
@@ -344,7 +347,7 @@ def _video_worker(
     task_id: str,
     input_path: Path,
     output_path: Path,
-    recipe: Recipe,
+    recipe: RecipeDocument,
 ) -> None:
     try:
 
@@ -397,6 +400,7 @@ def metadata() -> Response | tuple[Response, int]:
         version=APP_VERSION,
         manifestSchemaVersion=1,
         recipeSchemaVersion=RECIPE_SCHEMA_VERSION,
+        supportedRecipeSchemaVersions=[1, 2],
         storageSchemaVersion=STORAGE_SCHEMA_VERSION,
         videoJobSchemaVersion=VIDEO_JOB_SCHEMA_VERSION,
         runtime={
@@ -408,6 +412,13 @@ def metadata() -> Response | tuple[Response, int]:
         supportedImageFormats=image_formats(),
         supportedVideoExtensions=list(SUPPORTED_VIDEO_EXTENSIONS),
         effectTypes=[effect_type.value for effect_type in EFFECT_REGISTRY],
+        temporalEffects={
+            "timingModes": ["continuous", "range", "sporadic", "events"],
+            "envelopeCurves": ["linear", "easeIn", "easeOut", "easeInOut", "sharp"],
+            "variationModes": ["perFrame", "perEvent", "smooth"],
+            "scheduleInspection": "/api/video-sources/{sourceId}/effect-schedule",
+            "effectMetadata": url_for("glitchcraft.effects"),
+        },
         library={
             "imageSources": len(repository.list_sources()) if repository.available else 0,
             "imageOutputs": len(repository.list_outputs()) if repository.available else 0,
@@ -437,6 +448,7 @@ def metadata() -> Response | tuple[Response, int]:
             "health": url_for("glitchcraft.health"),
             "readiness": url_for("glitchcraft.readiness"),
             "capabilities": url_for("glitchcraft.capabilities"),
+            "effects": url_for("glitchcraft.effects"),
             "storage": url_for("glitchcraft.storage_status"),
         },
     )
@@ -552,6 +564,17 @@ def capabilities() -> Response:
         imageFormats=image_formats(),
         outputFormats=[{"format": "PNG", "mimeType": "image/png"}],
         videoExtensions=list(SUPPORTED_VIDEO_EXTENSIONS),
+        effects=effect_metadata(),
+    )
+
+
+@bp.get("/api/effects")
+def effects() -> Response:
+    return jsonify(
+        schemaVersion=1,
+        recipeSchemaVersion=RECIPE_SCHEMA_VERSION,
+        supportedRecipeSchemaVersions=[1, 2],
+        sporadicControlDefaults=SPORADIC_CONTROL_DEFAULTS.model_dump(by_alias=True, mode="json"),
         effects=effect_metadata(),
     )
 
@@ -967,6 +990,14 @@ def download_video_source(source_id: str) -> Response | tuple[Response, int]:
     return response
 
 
+def _source_timeline(source: VideoSourceRecord) -> MediaTimelineContext:
+    return MediaTimelineContext.from_source(
+        frame_rate=source.frame_rate,
+        duration_seconds=source.duration_seconds,
+        total_frames=source.frame_count,
+    )
+
+
 @bp.post("/api/video-sources/<source_id>/preview")
 def preview_video_source(source_id: str) -> Response | tuple[Response, int]:
     preview_path: Path | None = None
@@ -975,6 +1006,15 @@ def preview_video_source(source_id: str) -> Response | tuple[Response, int]:
         source = _repository().get_video_source(source_id)
         if payload.timestamp_seconds >= source.duration_seconds:
             raise ValueError("The preview timestamp must be inside the video.")
+        timeline = _source_timeline(source)
+        active_effects: tuple[tuple[str, float], ...] = ()
+
+        def capture_activation(
+            _frame_index: int, activations: tuple[tuple[str, float], ...]
+        ) -> None:
+            nonlocal active_effects
+            active_effects = activations
+
         preview_path = _repository().new_temporary_path(".png")
         with _repository().lease_video_source(source_id) as (_, path):
             frame_index = create_video_preview_at(
@@ -982,10 +1022,21 @@ def preview_video_source(source_id: str) -> Response | tuple[Response, int]:
                 preview_path,
                 payload.recipe,
                 timestamp_seconds=payload.timestamp_seconds,
+                timeline_context=timeline,
+                activation_hook=capture_activation,
             )
         response = Response(preview_path.read_bytes(), mimetype="image/png")
         response.headers["X-GlitchCraft-Frame-Index"] = str(frame_index)
-        response.headers["X-GlitchCraft-Timestamp-Seconds"] = str(payload.timestamp_seconds)
+        response.headers["X-GlitchCraft-Timestamp-Seconds"] = str(
+            timeline.frame_seconds(frame_index)
+        )
+        response.headers["X-GlitchCraft-Active-Effect-Count"] = str(len(active_effects))
+        response.headers["X-GlitchCraft-Active-Effect-Ids"] = ",".join(
+            effect_id for effect_id, _ in active_effects
+        )
+        response.headers["X-GlitchCraft-Effective-Intensities"] = ",".join(
+            f"{effect_id}:{intensity:.6f}" for effect_id, intensity in active_effects
+        )
         return _no_store(response)
     except (ValidationError, ValueError) as exc:
         return _validation_error(exc)
@@ -998,15 +1049,64 @@ def preview_video_source(source_id: str) -> Response | tuple[Response, int]:
             preview_path.unlink(missing_ok=True)
 
 
+@bp.post("/api/video-sources/<source_id>/effect-schedule")
+def inspect_effect_schedule(source_id: str) -> Response | tuple[Response, int]:
+    try:
+        payload = EffectScheduleRequest.model_validate(request.get_json(silent=True))
+        source = _repository().get_video_source(source_id)
+        timeline = _source_timeline(source)
+        compiled = compile_recipe(payload.recipe, timeline)
+        effects_payload = []
+        for plan in compiled.effects:
+            visible = plan.events[:200]
+            effects_payload.append(
+                {
+                    "effectId": plan.effect.id,
+                    "type": plan.effect.type,
+                    "mode": plan.effect.timing.mode,
+                    "events": [
+                        {
+                            "eventIndex": event.event_index,
+                            "startFrame": event.start_frame,
+                            "endFrame": event.end_frame,
+                            "startSeconds": timeline.frame_seconds(event.start_frame),
+                            "endSeconds": timeline.frame_seconds(event.end_frame),
+                            "durationFrames": event.duration_frames,
+                            "identity": event.identity,
+                        }
+                        for event in visible
+                    ],
+                    "eventCount": len(plan.events),
+                    "truncated": len(plan.events) > len(visible),
+                }
+            )
+        return jsonify(
+            sourceId=source.id,
+            recipeVersion=2,
+            frameRate=timeline.frame_rate_text,
+            totalFrames=timeline.total_frames,
+            durationSeconds=timeline.duration_seconds,
+            effects=effects_payload,
+        )
+    except (ValidationError, ValueError) as exc:
+        return _validation_error(exc)
+    except (AssetNotFoundError, StorageUnavailableError) as exc:
+        return _storage_error(exc)
+
+
 @bp.post("/api/video-sources/<source_id>/jobs")
 def create_video_job(source_id: str) -> tuple[Response, int]:
     try:
         if not ffmpeg_available() or not ffprobe_available():
             raise ExternalToolError("Video processing tools are unavailable.")
         payload = VideoJobRequest.model_validate(request.get_json(silent=True))
+        source = _repository().get_video_source(source_id)
+        recipe = payload.recipe
+        if isinstance(payload.recipe, RecipeV2):
+            recipe = compile_recipe(payload.recipe, _source_timeline(source)).recipe
         job = _repository().create_video_job(
             source_id=source_id,
-            recipe=payload.recipe,
+            recipe=recipe,
             audio_mode=payload.audio_mode.value,
         )
         try:

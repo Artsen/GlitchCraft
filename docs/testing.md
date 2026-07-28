@@ -76,3 +76,28 @@ finalizing, verifying, saving, completed, cancel-pending, and canceled states.
 It checks concise formatting, keyboard-accessible details, ordered effects,
 previous-result retention, responsive containment, and Axe results without
 requiring a long render.
+
+Recipe v1 golden regressions hash representative frames at indexes 0, 1, and 17
+to prove the legacy RNG namespace and pixels remain exact. Temporal tests cover
+strict Recipe v2 parsing, rational conversion, every timing mode, event sorting
+and overlap rejection, clipping, event limits, schedule seed/ID isolation,
+restart recompilation, every envelope curve, intensity scaling for all eight
+effects, and random-access per-frame/per-event/smooth variation.
+
+Pre-encode arrays prove Recipe v2 preview and sequential processing equivalence.
+The real FFmpeg/FFprobe test runs a Recipe v2 job through processing, H.264
+finalization, AAC preservation, telemetry, and persisted timing metadata; its
+second Recipe v1 job verifies audio removal and legacy video compatibility.
+Playwright verifies video mode sends Recipe v2 while image mode sends Recipe v1,
+natural horizontal-glitch defaults, timing disclosure keyboard behavior,
+schedule summaries, active-preview feedback, responsive controls, existing job
+telemetry/cancellation, and no serious or critical Axe findings.
+
+On the development machine, 200-iteration temporal benchmarks measured an
+eight-effect continuous compile at 0.32 ms and an eight-effect sporadic compile
+at 11.81 ms for 978 events. Ten thousand randomized timestamp probes across
+those eight sporadic plans averaged 1.91 microseconds per effect lookup. A
+one-hour 60 fps synthetic schedule containing 5,810 events compiled in 60.33 ms.
+These are diagnostic measurements, not platform guarantees; bounded event
+counts, one compile per job, binary-search lookup, and inactive-operation
+skipping are the enforced properties.

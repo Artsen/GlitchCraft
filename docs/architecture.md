@@ -44,3 +44,17 @@ timing summaries survive restart; rolling speed and ETA restart as unknown.
 FFmpeg stdout carries structured program progress while a separate reader drains
 bounded stderr. The polling UI owns one timer and one request, rejects obsolete
 job revisions, and stops on terminal or reset states.
+
+Recipe v2 adds a separate temporal path without changing Recipe v1 execution.
+The strict contract is canonicalized with registry-owned video defaults, then a
+`MediaTimelineContext` and immutable `CompiledRecipe` are built once. Each
+effect plan stores bounded sorted intervals and supports binary-search
+activation. Preview, schedule inspection, full processing, and restart
+recompilation use this same compiler.
+
+Scheduling owns activation and envelope intensity. A typed execution context
+owns named deterministic random channels. Operations own visual transformation
+and centralized parameter scaling. This separation keeps routes and the video
+loop free of effect-specific timing rules. Smooth variation derives random
+anchors on demand and is independent of processing order; no mutable global RNG
+or previous-frame buffer exists.

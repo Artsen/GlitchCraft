@@ -31,6 +31,7 @@ test("uploads once and shows original and processed images without navigation", 
 }) => {
   const startUrl = page.url();
   await uploadImage(page);
+  expect(await page.evaluate(() => window.__glitchcraftState.recipe.schemaVersion)).toBe(1);
   await expect(page).toHaveURL(startUrl);
   await expect(page.getByRole("heading", {name: "Original", exact: true})).toBeVisible();
   await expect(page.getByRole("heading", {name: "Processed", exact: true})).toBeVisible();
@@ -148,6 +149,8 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
   page,
 }) => {
   let previewTimestamp = null;
+  let previewRecipe = null;
+  let scheduleRecipe = null;
   let polls = 0;
   let submissions = 0;
   await page.route("**/api/video-sources", async (route) => {
@@ -168,14 +171,74 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
     });
   });
   await page.route("**/api/video-sources/*/preview", async (route) => {
-    previewTimestamp = route.request().postDataJSON().timestampSeconds;
-    await route.fulfill({status: 200, contentType: "image/png", body: png});
+    const payload = route.request().postDataJSON();
+    previewTimestamp = payload.timestampSeconds;
+    previewRecipe = payload.recipe;
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      headers: {
+        "X-GlitchCraft-Active-Effect-Count": "1",
+        "X-GlitchCraft-Active-Effect-Ids": "legacy-noise",
+      },
+      body: png,
+    });
+  });
+  await page.route("**/api/video-sources/*/effect-schedule", async (route) => {
+    scheduleRecipe = route.request().postDataJSON().recipe;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        frameRate: "30/1",
+        totalFrames: 120,
+        durationSeconds: 4,
+        effects: [
+          {
+            effectId: "legacy-noise",
+            type: "noise",
+            mode: "continuous",
+            eventCount: 1,
+            truncated: false,
+            events: [
+              {
+                eventIndex: 0,
+                startFrame: 0,
+                endFrame: 120,
+                startSeconds: 0,
+                endSeconds: 4,
+                durationFrames: 120,
+              },
+            ],
+          },
+          {
+            effectId: "legacy-horizontal-glitch",
+            type: "horizontal_glitch",
+            mode: "sporadic",
+            eventCount: 2,
+            truncated: false,
+            events: [
+              {
+                eventIndex: 0,
+                startFrame: 30,
+                endFrame: 42,
+                startSeconds: 1,
+                endSeconds: 1.4,
+                durationFrames: 12,
+              },
+            ],
+          },
+        ],
+      }),
+    });
   });
   await page.route("**/api/video-sources/*/jobs", async (route) => {
     submissions += 1;
     const payload = route.request().postDataJSON();
     expect(payload.audioMode).toBe("preserve");
     expect(payload.recipe.seed).toBe(17);
+    expect(payload.recipe.schemaVersion).toBe(2);
+    expect(payload.recipe.effects[2].timing.mode).toBe("sporadic");
     await route.fulfill({
       status: 202,
       contentType: "application/json",
@@ -338,11 +401,39 @@ test("persistent video UI uploads once, previews a timestamp, and polls its job"
   await page.getByRole("button", {name: "Create video preview"}).click();
   await expect(page.locator("#preview-section")).toBeVisible();
   await expect(page.locator("#preview-image")).toHaveAttribute("src", /^blob:/);
+  expect(previewRecipe.schemaVersion).toBe(2);
+  expect(scheduleRecipe.schemaVersion).toBe(2);
+  await expect(page.locator("#preview-active-state")).toContainText("1 scheduled effect active");
+  await expect(page.locator("#schedule-status")).toContainText("Noise: continuous");
   await expect(page.locator("#video-source-metadata")).toContainText("640 × 360");
 
   await page.locator("#video-preview-time").fill("1.5");
   await expect.poll(() => previewTimestamp).toBe(1.5);
   await page.locator("#glitch").check();
+  const glitchTiming = page.locator(
+    '.temporal-control[data-effect-id="legacy-horizontal-glitch"]',
+  );
+  await expect(glitchTiming).toBeVisible();
+  await glitchTiming.locator("summary").click();
+  await expect(glitchTiming.locator('[data-temporal-role="mode"]')).toHaveValue("sporadic");
+  await expect(glitchTiming.locator('[data-temporal-role="minimum-duration"]')).toHaveValue("6");
+  await expect(glitchTiming.locator('[data-temporal-role="release"]')).toHaveValue("5");
+  await expect(glitchTiming.locator('[data-variation-channel="layout"]')).toHaveValue(
+    "perEvent",
+  );
+  await expect(glitchTiming.locator('[data-variation-channel="offset"]')).toHaveValue(
+    "smooth",
+  );
+  await page.setViewportSize({width: 390, height: 844});
+  await expect(glitchTiming).toBeInViewport();
+  const accessibility = await new AxeBuilder({page})
+    .withTags(["wcag2a", "wcag2aa"])
+    .analyze();
+  expect(
+    accessibility.violations.filter((violation) =>
+      ["serious", "critical"].includes(violation.impact),
+    ),
+  ).toEqual([]);
   await page.locator("#scan_lines").check();
   await page.getByRole("button", {name: "Process full video"}).click();
   await expect(page.locator("#progress-indicator")).toBeVisible();

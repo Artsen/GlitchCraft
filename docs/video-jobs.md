@@ -23,7 +23,7 @@ and job are committed in one manifest mutation.
 
 ## Render telemetry contract v2
 
-Application 0.2.1 keeps the persistent states above and adds more precise phase
+Application 0.2.1 introduced the more precise phase
 codes: `waiting`, `preparing_source`, `applying_effects`,
 `finalizing_output`, `verifying_output`, `saving_output`, `completed`,
 `failed`, and `canceled`.
@@ -46,3 +46,14 @@ defaults. Only bounded phase milestones, coarse frame progress, and a terminal
 timing summary are durable. FFmpeg finalization uses program-progress output and
 separately drains bounded diagnostics. Unknown keys and malformed optional
 values are ignored; neither diagnostics nor reader-thread details enter the API.
+
+Jobs accept and persist Recipe v1 or Recipe v2 while the video-job contract
+remains v2. Recipe v2 is compiled once after source metadata is available;
+inactive effects are skipped without changing frame telemetry or cancellation.
+Restarted jobs rebuild the same plan from their persisted recipe and source
+timeline. Compiled intervals and random state are not manifest data.
+
+The concise telemetry phrase continues counting enabled instances, not active
+effects on one scheduled frame. Event-level changes do not create milestones or
+manifest writes. Individual job and output metadata expose `recipeVersion` so
+clients can distinguish legacy-continuous work from temporal work.

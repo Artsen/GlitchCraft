@@ -4,7 +4,7 @@ from math import isfinite
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from glitchcraft.contracts.effects import Recipe
+from glitchcraft.contracts.effects import RecipeDocument, RecipeV2
 from glitchcraft.storage.contracts import AudioMode
 
 
@@ -13,7 +13,7 @@ class VideoRequestModel(BaseModel):
 
 
 class VideoPreviewRequest(VideoRequestModel):
-    recipe: Recipe
+    recipe: RecipeDocument
     timestamp_seconds: float = Field(alias="timestampSeconds", ge=0)
 
     @field_validator("timestamp_seconds")
@@ -25,5 +25,9 @@ class VideoPreviewRequest(VideoRequestModel):
 
 
 class VideoJobRequest(VideoRequestModel):
-    recipe: Recipe
+    recipe: RecipeDocument
     audio_mode: AudioMode = Field(default=AudioMode.PRESERVE, alias="audioMode")
+
+
+class EffectScheduleRequest(VideoRequestModel):
+    recipe: RecipeV2

@@ -6,12 +6,12 @@ import cv2
 import numpy as np
 import pytest
 
-from glitchcraft.contracts.effects import Recipe
+from glitchcraft.contracts.effects import Recipe, RecipeV2
 from glitchcraft.errors import ExternalToolError, MediaReadError, MediaWriteError
 from glitchcraft.media.color import bgr_to_rgb, rgb_to_bgr, validate_rgb
 from glitchcraft.media.ffmpeg import reencode_for_browser
 from glitchcraft.media.image_io import load_image_rgb, save_image_rgb
-from glitchcraft.media.video import create_video_preview, process_video
+from glitchcraft.media.video import create_video_preview, create_video_preview_at, process_video
 
 
 def test_rgb_bgr_round_trip_with_distinct_channels() -> None:
@@ -71,6 +71,7 @@ class FakeCapture:
         self.width = width
         self.height = height
         self.released = False
+        self.position = 0.0
 
     def isOpened(self) -> bool:
         return self.opened
@@ -88,6 +89,10 @@ class FakeCapture:
             cv2.CAP_PROP_FRAME_COUNT: len(self.frames),
         }
         return values[property_id]
+
+    def set(self, _property_id: int, value: float) -> bool:
+        self.position = value
+        return True
 
     def release(self) -> None:
         self.released = True
@@ -137,6 +142,47 @@ def test_preview_and_full_video_share_frame_zero(tmp_path: Path, monkeypatch) ->
     assert np.array_equal(writer.frames[0], bgr)
     assert progress == [(1, 1)]
     assert writer.released and full_capture.released
+
+
+def test_recipe_v2_preview_matches_preencode_processing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bgr = np.full((3, 4, 3), [200, 90, 20], dtype=np.uint8)
+    recipe = RecipeV2.model_validate(
+        {
+            "schemaVersion": 2,
+            "seed": 5,
+            "effects": [
+                {
+                    "id": "scan",
+                    "type": "scan_lines",
+                    "parameters": {"gap": 2, "darkness": 0.5},
+                    "timing": {"mode": "continuous"},
+                }
+            ],
+        }
+    )
+    activations: list[tuple[tuple[str, float], ...]] = []
+    preview_capture = FakeCapture([bgr], fps=24)
+    monkeypatch.setattr("glitchcraft.media.video.cv2.VideoCapture", lambda _path: preview_capture)
+    preview = tmp_path / "preview-v2.png"
+    frame_index = create_video_preview_at(
+        tmp_path / "source.mp4",
+        preview,
+        recipe,
+        timestamp_seconds=0,
+        activation_hook=lambda _frame, active: activations.append(active),
+    )
+    assert frame_index == 0
+    assert activations == [(("scan", 1.0),)]
+
+    full_capture = FakeCapture([bgr], fps=24)
+    writer = FakeWriter()
+    monkeypatch.setattr("glitchcraft.media.video.cv2.VideoCapture", lambda _path: full_capture)
+    monkeypatch.setattr("glitchcraft.media.video.cv2.VideoWriter", lambda *_args: writer)
+    monkeypatch.setattr("glitchcraft.media.video.cv2.VideoWriter_fourcc", lambda *_args: 1)
+    process_video(tmp_path / "source.mp4", tmp_path / "out.mp4", recipe)
+    assert np.array_equal(load_image_rgb(preview), bgr_to_rgb(writer.frames[0]))
 
 
 def test_video_read_and_write_failures_are_typed(tmp_path: Path, monkeypatch) -> None:

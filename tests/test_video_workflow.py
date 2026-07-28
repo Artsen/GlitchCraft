@@ -12,7 +12,7 @@ import pytest
 from flask import Flask
 from pydantic import ValidationError
 
-from glitchcraft.contracts.effects import Recipe
+from glitchcraft.contracts.effects import Recipe, RecipeV2
 from glitchcraft.errors import (
     ExternalToolError,
     MediaReadError,
@@ -1100,7 +1100,7 @@ def test_video_http_streaming_outputs_and_controlled_errors(
     assert (
         client.post(
             f"/api/video-sources/{source_id}/jobs",
-            json={"recipe": {"schemaVersion": 2, "seed": 1, "effects": []}},
+            json={"recipe": {"schemaVersion": 3, "seed": 1, "effects": []}},
         ).status_code
         == 400
     )
@@ -1222,7 +1222,20 @@ def test_real_media_pipeline_preserves_audio_and_creates_browser_mp4(
     )
     job = repo.create_video_job(
         source_id=source.id,
-        recipe=Recipe(seed=source.seed),
+        recipe=RecipeV2.model_validate(
+            {
+                "schemaVersion": 2,
+                "seed": source.seed,
+                "effects": [
+                    {
+                        "id": "scan",
+                        "type": "scan_lines",
+                        "parameters": {"gap": 4, "darkness": 0.8},
+                        "timing": {"mode": "continuous"},
+                    }
+                ],
+            }
+        ),
         audio_mode=AudioMode.PRESERVE,
     )
     manager = VideoJobManager(repo)
@@ -1230,6 +1243,7 @@ def test_real_media_pipeline_preserves_audio_and_creates_browser_mp4(
     completed = repo.get_video_job(job.id)
     assert completed.state == VideoJobState.COMPLETED
     assert completed.output_id is not None
+    assert completed.recipe.schema_version == 2
     assert completed.timing_summary is not None
     assert completed.timing_summary.frames_processed == info.frame_count
     assert [milestone.phase for milestone in completed.milestones] == [
